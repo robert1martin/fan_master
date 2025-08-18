@@ -2,7 +2,7 @@
   "domain": "fan_master",
   "name": "Fan Master",
   "documentation": "nothing",
-  "requirements": ["pymodbus==3.9.1"],
+  "requirements": ["pymodbus==3.9.2"],
   "dependencies": [],
   "codeowners": ["robertmartin"],
   "config_flow": true,
