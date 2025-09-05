@@ -7,9 +7,6 @@ from .const import (
     FANDEVICE_NUMBER_TYPES,
 )
 
-from pymodbus.constants import Endian
-from pymodbus.payload import BinaryPayloadBuilder
-
 from homeassistant.const import CONF_NAME
 from homeassistant.components.number import (
     PLATFORM_SCHEMA,
@@ -118,7 +115,6 @@ class FanDeviceNumber(NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Change the selected value."""
-        builder = BinaryPayloadBuilder(byteorder=Endian.BIG, wordorder=Endian.LITTLE)
         payloadData = None
         if self._fmt == "u32":
             #builder.add_32bit_uint(int(value))
@@ -132,7 +128,7 @@ class FanDeviceNumber(NumberEntity):
             _LOGGER.error(f"Invalid encoding format {self._fmt} for {self._key}")
             return
 
-        #_LOGGER.debug(f"try to write '{builder.to_registers()}' to location_{self._deviceID} {self._key}")
+        _LOGGER.debug(f"try to write '{payloadData}' to location_{self._deviceID} {self._key}")
             
         response = self._hub.write_register(unit=self._deviceID, address=self._address, payload=payloadData)
         if response.isError():

@@ -1,7 +1,5 @@
 import logging
 
-from pymodbus.constants import Endian
-
 _LOGGER = logging.getLogger(__name__)
 
 class FanDevice:

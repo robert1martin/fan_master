@@ -7,9 +7,6 @@ from .const import (
     FANDEVICE_SWITCH_TYPES,
 )
 
-from pymodbus.constants import Endian
-from pymodbus.payload import BinaryPayloadBuilder
-
 from homeassistant.const import CONF_NAME
 from homeassistant.components.switch import (
     PLATFORM_SCHEMA,
@@ -113,12 +110,12 @@ class FanDeviceSwitch(SwitchEntity):
         """Turn the entity on."""
         """Change the selected value."""
         value = 1
-        builder = BinaryPayloadBuilder(byteorder=Endian.BIG, wordorder=Endian.LITTLE)
-        builder.add_16bit_uint(int(value))
+        payloadData = int(value)
         
-        _LOGGER.debug(f"try to write '{builder.to_registers()}' to location_{self._deviceID} {self._key}")
-            
-        response = self._hub.write_registers(unit=self._deviceID, address=self._address, payload=builder.to_registers())
+        _LOGGER.debug(f"try to write '{payloadData}' to location_{self._deviceID} {self._key}")
+        
+        response = self._hub.write_register(unit=self._deviceID, address=self._address, payload=payloadData)
+        
         if response.isError():
             _LOGGER.error(f"Could not write value {value} to location_{self._deviceID} {self._key}")
             return
@@ -131,12 +128,12 @@ class FanDeviceSwitch(SwitchEntity):
         """Turn the entity on."""
         """Change the selected value."""
         value = 0
-        builder = BinaryPayloadBuilder(byteorder=Endian.BIG, wordorder=Endian.LITTLE)
-        builder.add_16bit_uint(int(value))
+        payloadData = int(value)
         
-        _LOGGER.debug(f"try to write '{builder.to_registers()}' to location_{self._deviceID} {self._key}")
-            
-        response = self._hub.write_registers(unit=self._deviceID, address=self._address, payload=builder.to_registers())
+        _LOGGER.debug(f"try to write '{payloadData}' to location_{self._deviceID} {self._key}")
+        
+        response = self._hub.write_register(unit=self._deviceID, address=self._address, payload=payloadData)
+        
         if response.isError():
             _LOGGER.error(f"Could not write value {value} to location_{self._deviceID} {self._key}")
             return
