@@ -32,6 +32,3 @@ OPERATING_MODE_AUTO = OPERATING_MODES.index("auto")
 
 # Order matches the register value (0..3)
 ACTIVE_MODES = ["off", "boost", "heating", "cooling"]
-
-PRESET_BOOST = "boost"
-PRESET_NONE = "none"

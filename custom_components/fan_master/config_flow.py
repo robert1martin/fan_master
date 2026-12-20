@@ -140,6 +140,10 @@ class FanMasterConfigFlow(ConfigFlow, domain=DOMAIN):
             is None
         ):
             for entry in self._async_current_entries(include_ignore=False):
+                # Entries of the old (version 1) integration cannot be migrated;
+                # they must not swallow the discovery of the device.
+                if entry.version < self.VERSION:
+                    continue
                 if entry.data.get(CONF_HOST) == host and not is_serial_unique_id(
                     entry.unique_id
                 ):
@@ -200,7 +204,12 @@ class FanMasterConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             port = int(user_input[CONF_PORT])
-            self._async_abort_entries_match({CONF_HOST: host})
+            for entry in self._async_current_entries(include_ignore=False):
+                if entry.data.get(CONF_HOST) != host:
+                    continue
+                if entry.version < self.VERSION:
+                    return self.async_abort(reason="legacy_entry")
+                return self.async_abort(reason="already_configured")
             if not is_host_valid(host):
                 errors[CONF_HOST] = "invalid_host"
             else:

@@ -37,6 +37,7 @@
       "unknown": "Unerwarteter Fehler"
     },
     "abort": {
+      "legacy_entry": "Dieses Gerät ist noch über einen alten Fan-Master-Eintrag eingerichtet. Lösche diesen Eintrag und füge das Gerät erneut hinzu.",
       "already_configured": "Das Gerät ist bereits konfiguriert",
       "cannot_connect": "Verbindung fehlgeschlagen",
       "not_supported": "Das gefundene Gerät ist kein unterstützter Fan Master.",
@@ -64,19 +65,6 @@
       "window_open": { "name": "Fenster offen" },
       "sleep": { "name": "Schlafmodus" },
       "connectivity": { "name": "Verbindung" }
-    },
-    "climate": {
-      "fan_controller": {
-        "state_attributes": {
-          "preset_mode": {
-            "name": "Voreinstellung",
-            "state": {
-              "none": "Keine",
-              "boost": "Boost"
-            }
-          }
-        }
-      }
     },
     "number": {
       "boost_level": { "name": "Boost-Stufe" }
@@ -123,6 +111,12 @@
     },
     "switch": {
       "debug_mode": { "name": "Debug-Modus" }
+    }
+  },
+  "issues": {
+    "legacy_entry": {
+      "title": "Veralteter Fan-Master-Eintrag",
+      "description": "Der Eintrag „{title}“ wurde mit Fan Master Version 1 angelegt und kann nicht migriert werden. Lösche ihn unter Einstellungen → Geräte & Dienste und füge den Fan Master erneut hinzu (er wird automatisch erkannt oder kann manuell hinzugefügt werden)."
     }
   },
   "exceptions": {

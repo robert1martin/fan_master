@@ -13,11 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     DOMAIN,
-    OPERATING_MODE_AUTO,
-    OPERATING_MODE_BOOST,
     OPERATING_MODES,
-    PRESET_BOOST,
-    PRESET_NONE,
     REG_OPERATING_MODE,
 )
 from .coordinator import FanMasterConfigEntry, FanMasterCoordinator
@@ -30,6 +26,7 @@ HVAC_TO_REGISTER: dict[HVACMode, int] = {
     HVACMode.AUTO: OPERATING_MODES.index("auto"),
     HVACMode.HEAT: OPERATING_MODES.index("heating"),
     HVACMode.COOL: OPERATING_MODES.index("cooling"),
+    HVACMode.FAN_ONLY: OPERATING_MODES.index("boost"),
 }
 REGISTER_TO_HVAC: dict[int, HVACMode] = {
     value: mode for mode, value in HVAC_TO_REGISTER.items()
@@ -63,12 +60,15 @@ class FanMasterClimate(FanMasterSlaveEntity, ClimateEntity):
     _attr_translation_key = "fan_controller"
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.AUTO, HVACMode.HEAT, HVACMode.COOL]
-    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
+    _attr_hvac_modes = [
+        HVACMode.OFF,
+        HVACMode.AUTO,
+        HVACMode.HEAT,
+        HVACMode.COOL,
+        HVACMode.FAN_ONLY,
+    ]
     _attr_supported_features = (
-        ClimateEntityFeature.TURN_ON
-        | ClimateEntityFeature.TURN_OFF
-        | ClimateEntityFeature.PRESET_MODE
+        ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     )
 
     def __init__(self, coordinator: FanMasterCoordinator, slave_id: int) -> None:
@@ -93,8 +93,6 @@ class FanMasterClimate(FanMasterSlaveEntity, ClimateEntity):
         slave = self.slave
         if slave is None or slave.operating_mode is None:
             return None
-        if slave.operating_mode == OPERATING_MODE_BOOST:
-            return HVACMode.AUTO
         return REGISTER_TO_HVAC.get(slave.operating_mode)
 
     @property
@@ -105,16 +103,6 @@ class FanMasterClimate(FanMasterSlaveEntity, ClimateEntity):
             return None
         return ACTIVE_MODE_TO_ACTION.get(slave.active_mode)
 
-    @property
-    def preset_mode(self) -> str | None:
-        """Return the active preset."""
-        slave = self.slave
-        if slave is None or slave.operating_mode is None:
-            return None
-        if slave.operating_mode == OPERATING_MODE_BOOST:
-            return PRESET_BOOST
-        return PRESET_NONE
-
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the operating mode."""
         if (value := HVAC_TO_REGISTER.get(hvac_mode)) is None:
@@ -123,16 +111,6 @@ class FanMasterClimate(FanMasterSlaveEntity, ClimateEntity):
                 translation_key="unsupported_hvac_mode",
                 translation_placeholders={"mode": str(hvac_mode)},
             )
-        await self.coordinator.async_write_slave(
-            self.slave_id, REG_OPERATING_MODE, value
-        )
-
-    async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Enable or disable boost."""
-        if preset_mode == PRESET_BOOST:
-            value = OPERATING_MODE_BOOST
-        else:
-            value = OPERATING_MODE_AUTO
         await self.coordinator.async_write_slave(
             self.slave_id, REG_OPERATING_MODE, value
         )

@@ -34,7 +34,7 @@ anymore). Remove the old entry and add the Fan Master again.
 Fan Master: software/bootloader version, worst dew point, lowest supply temperature, number of coded
 slaves, problem sensors for DTC and implausible parameter dataset, cooling locked.
 
-Per fan controller: climate (off / auto / heat / cool, preset boost, room temperature and humidity),
+Per fan controller: climate (off / auto / heat / cool / fan only = boost, room temperature and humidity),
 operating mode select, boost level, sensors for supply (also unfiltered), return, room temperature,
 humidity, dew point, fan speed and fan 1 to 11 RPM, active mode, signal strength, link quality, software
 version, binary sensors for window, DTC, sleep and connection, and a debug mode switch.

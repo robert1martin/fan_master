@@ -6,6 +6,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
 from .coordinator import (
@@ -65,8 +66,22 @@ async def async_migrate_entry(hass: HomeAssistant, entry: FanMasterConfigEntry) 
             "cannot be migrated, please remove it and add the device again",
             entry.title,
         )
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"legacy_entry_{entry.entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="legacy_entry",
+            translation_placeholders={"title": entry.title},
+        )
         return False
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: FanMasterConfigEntry) -> None:
+    """Remove the repair issue of a removed legacy entry."""
+    ir.async_delete_issue(hass, DOMAIN, f"legacy_entry_{entry.entry_id}")
 
 
 async def async_remove_config_entry_device(

@@ -37,6 +37,7 @@
       "unknown": "Unexpected error"
     },
     "abort": {
+      "legacy_entry": "This device is still configured by an old Fan Master entry. Remove that entry and add the device again.",
       "already_configured": "Device is already configured",
       "cannot_connect": "Failed to connect",
       "not_supported": "The discovered device is not a supported Fan Master.",
@@ -64,19 +65,6 @@
       "window_open": { "name": "Window open" },
       "sleep": { "name": "Sleeping" },
       "connectivity": { "name": "Connection" }
-    },
-    "climate": {
-      "fan_controller": {
-        "state_attributes": {
-          "preset_mode": {
-            "name": "Preset",
-            "state": {
-              "none": "None",
-              "boost": "Boost"
-            }
-          }
-        }
-      }
     },
     "number": {
       "boost_level": { "name": "Boost level" }
@@ -123,6 +111,12 @@
     },
     "switch": {
       "debug_mode": { "name": "Debug mode" }
+    }
+  },
+  "issues": {
+    "legacy_entry": {
+      "title": "Outdated Fan Master entry",
+      "description": "The entry \"{title}\" was created by Fan Master version 1 and cannot be migrated. Remove it under Settings → Devices & services and add the Fan Master again (it will be discovered automatically or can be added manually)."
     }
   },
   "exceptions": {
