@@ -1,180 +1,154 @@
-import logging
-from typing import Optional, Dict, Any
-from .const import (
-    FANMASTER_SENSOR_TYPES,
-    FANDEVICE_SENSOR_TYPES,
-    DOMAIN,
-    ATTR_MANUFACTURER,
-)
-from datetime import datetime
-from homeassistant.helpers.entity import Entity
-from homeassistant.const import CONF_NAME
+"""Binary sensors of the Fan Master and its fan controllers."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from homeassistant.components.binary_sensor import (
-    PLATFORM_SCHEMA,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
-    BinarySensorDeviceClass
+    BinarySensorEntityDescription,
+)
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from .api import MasterData, SlaveData
+from .coordinator import FanMasterConfigEntry, FanMasterCoordinator
+from .entity import FanMasterEntity, FanMasterSlaveEntity, async_setup_slave_entities
+
+PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class FanMasterBinarySensorDescription(BinarySensorEntityDescription):
+    """Describes a binary sensor of the master."""
+
+    value_fn: Callable[[MasterData], bool]
+
+
+@dataclass(frozen=True, kw_only=True)
+class FanMasterSlaveBinarySensorDescription(BinarySensorEntityDescription):
+    """Describes a binary sensor of a slave."""
+
+    value_fn: Callable[[SlaveData], bool]
+    available_on_timeout: bool = False
+    value_if_unreadable: bool | None = None
+
+
+MASTER_BINARY_SENSORS: tuple[FanMasterBinarySensorDescription, ...] = (
+    FanMasterBinarySensorDescription(
+        key="dtc",
+        translation_key="dtc",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.dtc,
+    ),
+    FanMasterBinarySensorDescription(
+        key="cooling_locked",
+        translation_key="cooling_locked",
+        value_fn=lambda data: data.cooling_locked,
+    ),
+    FanMasterBinarySensorDescription(
+        key="dataset_implausible",
+        translation_key="dataset_implausible",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: not data.dataset_plausible,
+    ),
 )
 
-from homeassistant.core import callback
-from homeassistant.util import dt as dt_util
-
-_LOGGER = logging.getLogger(__name__)
-
-
-async def async_setup_entry(hass, entry, async_add_entities):
-    conf_name = entry.data[CONF_NAME]
-    hub = hass.data[DOMAIN][conf_name]["hub"]
-
-    device_info = {
-        "identifiers": {(DOMAIN, conf_name)},
-        "name": conf_name,
-        "manufacturer": ATTR_MANUFACTURER,
-    }
-
-    entities = []
-    for sensor_info in FANMASTER_SENSOR_TYPES.values():
-        if (sensor_info[0] == 1):
-            sensor = FanMasterBinarySensor(
-                conf_name,
-                hub,
-                device_info,
-                sensor_info[1],
-                sensor_info[2],
-                #not used for binary sensor:   sensor_info[3],
-                sensor_info[4],
-                sensor_info[5],
-            )
-            entities.append(sensor)
-    
-    #Temp solution: create sensors as configured
-    for slave in hub.slaves:
-        slave_name = f"fan_slave_{slave._address}"
-        slave_device_info = {
-            "identifiers": {(DOMAIN, conf_name, slave_name)},
-            "name": slave_name,
-            "manufacturer": ATTR_MANUFACTURER,
-        }
-        
-        for slave_sensor_info in FANDEVICE_SENSOR_TYPES.values():
-            if (slave_sensor_info[0] == 1):
-                sensor = FanDeviceBinarySensor(
-                    conf_name,
-                    hub,
-                    slave._address,
-                    slave_device_info,
-                    slave_sensor_info[1],
-                    slave_sensor_info[2],
-                    #slave_sensor_info[3],
-                    slave_sensor_info[4],
-                    slave_sensor_info[5],
-                )
-                entities.append(sensor)
-
-    async_add_entities(entities)
-    return True
+SLAVE_BINARY_SENSORS: tuple[FanMasterSlaveBinarySensorDescription, ...] = (
+    FanMasterSlaveBinarySensorDescription(
+        key="window_open",
+        translation_key="window_open",
+        device_class=BinarySensorDeviceClass.WINDOW,
+        value_fn=lambda data: data.window_open,
+    ),
+    FanMasterSlaveBinarySensorDescription(
+        key="dtc",
+        translation_key="dtc",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.dtc,
+    ),
+    FanMasterSlaveBinarySensorDescription(
+        key="sleep",
+        translation_key="sleep",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.sleep,
+    ),
+    FanMasterSlaveBinarySensorDescription(
+        key="connectivity",
+        translation_key="connectivity",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        available_on_timeout=True,
+        value_if_unreadable=False,
+        value_fn=lambda data: not data.comm_timeout,
+    ),
+)
 
 
-class BinarySensorBase(BinarySensorEntity):
-    """Representation of an binary Fan Master sensor."""
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: FanMasterConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the binary sensors."""
+    coordinator = entry.runtime_data
+    async_add_entities(
+        FanMasterBinarySensor(coordinator, description)
+        for description in MASTER_BINARY_SENSORS
+    )
+    async_setup_slave_entities(
+        entry,
+        async_add_entities,
+        lambda coordinator, slave_id: (
+            FanMasterSlaveBinarySensor(coordinator, slave_id, description)
+            for description in SLAVE_BINARY_SENSORS
+        ),
+    )
 
-    def __init__(self, platform_name, hub, device_info, name, key, deviceclass, icon):
-        """Initialize the sensor."""
-        self._platform_name = platform_name
-        self._hub = hub
-        self._key = key
-        self._name = name
-        self._icon = icon
-        self._device_info = device_info
-        self._attr_device_class = deviceclass
 
-    async def async_added_to_hass(self):
-        """Register callbacks."""
-        self._hub.async_add_fanmaster_sensor(self._modbus_data_updated)
+class FanMasterBinarySensor(FanMasterEntity, BinarySensorEntity):
+    """Binary sensor of the master."""
 
-    async def async_will_remove_from_hass(self) -> None:
-        self._hub.async_remove_fanmaster_sensor(self._modbus_data_updated)
+    entity_description: FanMasterBinarySensorDescription
 
-    @callback
-    def _modbus_data_updated(self):
-        self.async_write_ha_state()
-
-    @callback
-    def _update_state(self):
-        if self._key in self._hub.data:
-            self._state = self._hub.data[self._key]
-
-#    @property
-#    def icon(self):
-#        """Return the sensor icon."""
-#        return self._icon
+    def __init__(
+        self,
+        coordinator: FanMasterCoordinator,
+        description: FanMasterBinarySensorDescription,
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
 
     @property
-    def should_poll(self) -> bool:
-        """Data is delivered by the hub"""
-        return False
+    def is_on(self) -> bool:
+        """Return the state."""
+        return self.entity_description.value_fn(self.coordinator.data.master)
 
-    @property
-    def device_info(self) -> Optional[Dict[str, Any]]:
-        return self._device_info
-    
+
+class FanMasterSlaveBinarySensor(FanMasterSlaveEntity, BinarySensorEntity):
+    """Binary sensor of a slave."""
+
+    entity_description: FanMasterSlaveBinarySensorDescription
+
+    def __init__(
+        self,
+        coordinator: FanMasterCoordinator,
+        slave_id: int,
+        description: FanMasterSlaveBinarySensorDescription,
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator, slave_id, description.key)
+        self.entity_description = description
+        self._available_on_timeout = description.available_on_timeout
+
     @property
     def is_on(self) -> bool | None:
-        """Return true if sensor is on."""
-        if self._key in self._hub.data:
-            return self._hub.data[self._key]
-        
-        
-class FanMasterBinarySensor(BinarySensorBase):
-    """Representation of an binary Fan Master sensor."""
-    def __init__(self, platform_name, hub, device_info, name, key, deviceclass, icon):
-        """Initialize the sensor."""
-        super().__init__(platform_name, hub, device_info, name, key, deviceclass, icon)
-        
-    @property
-    def name(self):
-        """Return the name."""
-        return f"{self._platform_name} ({self._name})"
-
-    @property
-    def unique_id(self) -> Optional[str]:
-        return f"{self._platform_name}_{self._key}"
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        if self._key in self._hub.data:
-            self._attr_is_on = self._hub.data[self._key]
-            return self._attr_is_on
-        else:
-            return None
-        
-        
-class FanDeviceBinarySensor(BinarySensorBase):
-    """Representation of an binary Fan Device sensor."""
-    
-    def __init__(self, platform_name, hub, device_id, device_info, name, key, deviceclass, icon):
-        """Initialize the sensor."""
-        super().__init__(platform_name, hub, device_info, name, key, deviceclass, icon)
-        self._deviceID = device_id
-        
-    @property
-    def name(self):
-        """Return the name."""
-        location_key = f"location_{self._deviceID}"
-        if location_key in self._hub.data:
-            return f"{self._hub.data[location_key]} ({self._name})"
-
-    @property
-    def unique_id(self) -> Optional[str]:
-        """return the identifier."""
-        return f"fan_location_{self._deviceID}_{self._key}"
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        try: 
-            if self._key in self._hub.slaves[self._deviceID-1].data:
-                _attr_is_on = self._hub.slaves[self._deviceID-1].data[self._key]
-                return self._hub.slaves[self._deviceID-1].data[self._key]
-        except IndexError:
-            return None
+        """Return the state."""
+        if (slave := self.slave) is None:
+            return self.entity_description.value_if_unreadable
+        return self.entity_description.value_fn(slave)

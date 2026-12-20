@@ -1,24 +1,139 @@
 {
   "config": {
-    "title": "Fan Master",
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "title": "Konfiguriere Deine Modbus-Verbindung zum Fan Master.",
+        "title": "Mit dem Fan Master verbinden",
+        "description": "Gib die IP-Adresse des Fan Masters ein. Geräte im selben Netzwerk werden normalerweise automatisch gefunden.",
         "data": {
-          "host": "Die IP-Adresse des Fan Masters",
-          "name": "Das Prefix, das für Fan Master Sensoren verwendet werden soll",
-          "port": "Der TCP Port des Fan Masters (z.B. 502)",
-		      "modbus_address": "Modbus-Adresse",
-          "scan_interval": "Das Abfrageintervall der Modbus Register [s]",
-          "number_slaves": "Anzahl Angeschlossener Heizlüfter"
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP-Adresse oder Hostname des Fan Masters.",
+          "port": "Modbus-TCP-Port des Fan Masters (Standard 502)."
+        }
+      },
+      "discovery_confirm": {
+        "title": "Fan Master gefunden",
+        "description": "Möchtest du den Fan Master mit der Seriennummer {serial} unter {host} einrichten? Er meldet {slaves} codierte Lüftersteuerung(en)."
+      },
+      "reconfigure": {
+        "title": "Fan Master neu konfigurieren",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP-Adresse oder Hostname des Fan Masters.",
+          "port": "Modbus-TCP-Port des Fan Masters (Standard 502)."
         }
       }
     },
     "error": {
-      "already_configured": "Der Fan Master ist bereits konfiguriert.,"
+      "cannot_connect": "Verbindung fehlgeschlagen",
+      "invalid_host": "Ungültiger Hostname oder ungültige IP-Adresse",
+      "invalid_device": "Das Gerät hat nicht wie ein Fan Master geantwortet.",
+      "unknown": "Unerwarteter Fehler"
     },
     "abort": {
-      "already_configured": "Der Fan Master ist bereits konfiguriert."
+      "already_configured": "Das Gerät ist bereits konfiguriert",
+      "cannot_connect": "Verbindung fehlgeschlagen",
+      "not_supported": "Das gefundene Gerät ist kein unterstützter Fan Master.",
+      "reconfigure_successful": "Die Neukonfiguration war erfolgreich"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Fan-Master-Optionen",
+        "data": {
+          "scan_interval": "Abfrageintervall"
+        },
+        "data_description": {
+          "scan_interval": "Zeit zwischen zwei Abfragen des Fan Masters in Sekunden (5-300)."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "dtc": { "name": "Diagnosefehlercode" },
+      "cooling_locked": { "name": "Kühlung gesperrt" },
+      "dataset_implausible": { "name": "Parametersatz unplausibel" },
+      "window_open": { "name": "Fenster offen" },
+      "sleep": { "name": "Schlafmodus" },
+      "connectivity": { "name": "Verbindung" }
+    },
+    "climate": {
+      "fan_controller": {
+        "state_attributes": {
+          "preset_mode": {
+            "name": "Voreinstellung",
+            "state": {
+              "none": "Keine",
+              "boost": "Boost"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "boost_level": { "name": "Boost-Stufe" }
+    },
+    "select": {
+      "operating_mode": {
+        "name": "Betriebsart",
+        "state": {
+          "off": "Aus",
+          "auto": "Automatik",
+          "heating": "Heizen",
+          "cooling": "Kühlen",
+          "boost": "Boost"
+        }
+      }
+    },
+    "sensor": {
+      "fbl_version": { "name": "Bootloader-Version" },
+      "appl_version": { "name": "Softwareversion" },
+      "worst_dewpoint": { "name": "Ungünstigster Taupunkt" },
+      "lowest_supply_temp": { "name": "Niedrigste Vorlauftemperatur" },
+      "coded_slaves": { "name": "Codierte Lüftersteuerungen" },
+      "supply_temp": { "name": "Vorlauftemperatur" },
+      "supply_temp_raw": { "name": "Vorlauftemperatur ungefiltert" },
+      "return_temp": { "name": "Rücklauftemperatur" },
+      "room_temp": { "name": "Raumtemperatur" },
+      "humidity": { "name": "Luftfeuchtigkeit" },
+      "dewpoint": { "name": "Taupunkt" },
+      "fan_speed": { "name": "Lüftergeschwindigkeit" },
+      "fan_rpm": { "name": "Lüfter {fan} Drehzahl" },
+      "active_mode": {
+        "name": "Aktive Betriebsart",
+        "state": {
+          "off": "Aus",
+          "boost": "Boost",
+          "heating": "Heizen",
+          "cooling": "Kühlen"
+        }
+      },
+      "rssi_last": { "name": "Signalstärke" },
+      "rssi_filtered": { "name": "Signalstärke (gefiltert)" },
+      "lqi": { "name": "Verbindungsqualität" },
+      "sw_version": { "name": "Softwareversion" }
+    },
+    "switch": {
+      "debug_mode": { "name": "Debug-Modus" }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Die Daten konnten nicht vom Fan Master gelesen werden."
+    },
+    "write_failed": {
+      "message": "Schreiben auf Lüftersteuerung {slave} fehlgeschlagen."
+    },
+    "unsupported_hvac_mode": {
+      "message": "Die Betriebsart {mode} wird nicht unterstützt."
     }
   }
 }

@@ -1,10 +1,20 @@
 {
   "domain": "fan_master",
   "name": "Fan Master",
-  "documentation": "nothing",
-  "requirements": ["pymodbus>=3.9.2"],
-  "dependencies": [],
-  "codeowners": ["robertmartin"],
+  "codeowners": ["@robert1martin"],
   "config_flow": true,
-  "version": "1.1.3"
+  "dhcp": [
+    {
+      "macaddress": "0041000B*"
+    },
+    {
+      "hostname": "rfhc master*"
+    }
+  ],
+  "documentation": "https://github.com/robert1martin/fan_master",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/robert1martin/fan_master/issues",
+  "requirements": ["pymodbus>=3.10.0"],
+  "version": "2.0.0"
 }

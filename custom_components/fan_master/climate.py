@@ -1,229 +1,146 @@
-import logging
-from typing import Optional, Dict, Any
+"""Climate entities of the Fan Master fan controllers."""
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACAction,
+    HVACMode,
+)
+from homeassistant.const import UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     DOMAIN,
-    ATTR_MANUFACTURER,
-    FANDEVICE_CLIMATE_TYPES,
+    OPERATING_MODE_AUTO,
+    OPERATING_MODE_BOOST,
+    OPERATING_MODES,
+    PRESET_BOOST,
+    PRESET_NONE,
+    REG_OPERATING_MODE,
 )
+from .coordinator import FanMasterConfigEntry, FanMasterCoordinator
+from .entity import FanMasterSlaveEntity, async_setup_slave_entities
 
-from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    PRESET_COMFORT,
-    PRESET_ECO,
-    ClimateEntity,
-    ClimateEntityFeature,
-    HVACMode,
-)
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_NAME,
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    UnitOfTemperature,
-)
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+PARALLEL_UPDATES = 1
 
+HVAC_TO_REGISTER: dict[HVACMode, int] = {
+    HVACMode.OFF: OPERATING_MODES.index("off"),
+    HVACMode.AUTO: OPERATING_MODES.index("auto"),
+    HVACMode.HEAT: OPERATING_MODES.index("heating"),
+    HVACMode.COOL: OPERATING_MODES.index("cooling"),
+}
+REGISTER_TO_HVAC: dict[int, HVACMode] = {
+    value: mode for mode, value in HVAC_TO_REGISTER.items()
+}
 
-OPERATION_LIST = [HVACMode.HEAT, HVACMode.OFF, HVACMode.AUTO, HVACMode.COOL, HVACMode.FAN_ONLY]
-
-MIN_TEMPERATURE = 14
-MAX_TEMPERATURE = 30
-
-PRESET_MANUAL = "manual"
+# Order matches the active mode register (0..3)
+ACTIVE_MODE_TO_ACTION: dict[int, HVACAction] = {
+    0: HVACAction.OFF,
+    1: HVACAction.FAN,
+    2: HVACAction.HEATING,
+    3: HVACAction.COOLING,
+}
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    """Set up the FRITZ!SmartHome thermostat from ConfigEntry."""
-    # = get_coordinator(hass, entry.entry_id)
-
-    #@callback
-    #def _add_entities(devices: set[str] | None = None) -> None:
-    #    """Add devices."""
-    #    if devices is None:
-    #        devices = coordinator.new_devices
-    #    if not devices:
-    #        return
-    #    async_add_entities(
-    #        FritzboxThermostat(coordinator, ain)
-    #        for ain in devices
-    #        if coordinator.data.devices[ain].has_thermostat
-    #    )
-
-    #entry.async_on_unload(coordinator.async_add_listener(_add_entities))
-
-    #(set(coordinator.data.devices))
-    
-    conf_name = entry.data[CONF_NAME]
-    hub = hass.data[DOMAIN][conf_name]["hub"]
-
-    device_info = {
-        "identifiers": {(DOMAIN, conf_name)},
-        "name": conf_name,
-        "manufacturer": ATTR_MANUFACTURER,
-    }
-
-    entities = []
-    
-    for slave in hub.slaves:
-        slave_name = f"fan_slave_{slave._address}"
-        slave_device_info = {
-            "identifiers": {(DOMAIN, conf_name, slave_name)},
-            "name": slave_name,
-            "manufacturer": ATTR_MANUFACTURER,
-        }
-        
-        for climate_info in FANDEVICE_CLIMATE_TYPES:
-            climate = FanDeviceClimate(
-                conf_name,
-                hub,
-                slave._address,
-                slave_device_info,
-                climate_info[0], #name
-                climate_info[1], #modbusadress
-                climate_info[2], #unit
-                dict(hvac=climate_info[3]['hvac'],
-                     roomtemp=climate_info[3]['roomtemp'],
-                ),
-                dict(off=climate_info[4]['off'],
-                     auto=climate_info[4]['auto'],
-                     heating=climate_info[4]['heating'],
-                     cooling=climate_info[4]['cooling'],
-                     boost=climate_info[4]['boost']
-                )
-            )
-            entities.append(climate)
-
-    async_add_entities(entities)
-    return True
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: FanMasterConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the climate entities."""
+    async_setup_slave_entities(
+        entry,
+        async_add_entities,
+        lambda coordinator, slave_id: [FanMasterClimate(coordinator, slave_id)],
+    )
 
 
-class FanDeviceClimate(ClimateEntity):
-    """Representation of an Fan Master Climate."""
-    _attr_supported_features = (ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON)
-    _enable_turn_on_off_backwards_compatibility = False
-    
-    def __init__(self, platform_name, hub, device_id, device_info, name, address, unit, keyList, states) -> None:
-        """Initialize the selector."""
-        self._platform_name = platform_name
-        self._hub = hub
-        self._deviceID = device_id
-        self._device_info = device_info
-        self._name = name
-        self._address = address
-        self._keyList = keyList
-        self._stateValues = states
-        self._attr_temperature_unit = unit
+class FanMasterClimate(FanMasterSlaveEntity, ClimateEntity):
+    """Climate entity of one fan controller."""
 
-        self._attr_precision = PRECISION_HALVES
-       
-    async def async_added_to_hass(self):
-        """Register callbacks."""
-        self._hub.async_add_fanmaster_sensor(self._modbus_data_updated)
+    _attr_translation_key = "fan_controller"
+    _attr_name = None
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.AUTO, HVACMode.HEAT, HVACMode.COOL]
+    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
+    _attr_supported_features = (
+        ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.PRESET_MODE
+    )
 
-    async def async_will_remove_from_hass(self) -> None:
-        self._hub.async_remove_fanmaster_sensor(self._modbus_data_updated)
-         
-    @callback
-    def _modbus_data_updated(self):
-        self.async_write_ha_state()
-        
-    @property
-    def device_info(self) -> Optional[Dict[str, Any]]:
-        return self._device_info
-    
-    @property
-    def name(self):
-        """Return the name."""
-        location_key = f"location_{self._deviceID}"
-        if location_key in self._hub.data:
-            return f"{self._hub.data[location_key]} ({self._name})"
+    def __init__(self, coordinator: FanMasterCoordinator, slave_id: int) -> None:
+        """Initialize the climate entity."""
+        super().__init__(coordinator, slave_id, "climate")
 
     @property
-    def unique_id(self) -> Optional[str]:
-        """return the identifier."""
-        return f"fan_location_{self._deviceID}_{self._keyList['hvac']}"
-    
+    def native_current_temperature(self) -> float | None:
+        """Return the room temperature."""
+        slave = self.slave
+        return slave.room_temp if slave else None
+
     @property
-    def current_temperature(self) -> float:
-        """Return the current room temperature."""
-        try: 
-            if self._keyList["roomtemp"] in self._hub.slaves[self._deviceID-1].data:
-                temp = self._hub.slaves[self._deviceID-1].data[self._keyList["roomtemp"]]
-                if (temp == "Error"):   return None
-                else:                   return temp
-        except IndexError:
+    def current_humidity(self) -> float | None:
+        """Return the room humidity."""
+        slave = self.slave
+        return slave.humidity if slave else None
+
+    @property
+    def hvac_mode(self) -> HVACMode | None:
+        """Return the operating mode."""
+        slave = self.slave
+        if slave is None or slave.operating_mode is None:
             return None
-
-    #@property
-    #def target_temperature(self) -> float:
-    #    """Return the temperature we try to reach."""
-    #    if self.data.target_temperature == ON_API_TEMPERATURE:
-    #        return ON_REPORT_SET_TEMPERATURE
-    #    if self.data.target_temperature == OFF_API_TEMPERATURE:
-    #        return OFF_REPORT_SET_TEMPERATURE
-    #    return self.data.target_temperature  # type: ignore [no-any-return]
-
-    #async def async_set_temperature(self, **kwargs: Any) -> None:
-    #    """Set new target temperature."""
-    #    if kwargs.get(ATTR_HVAC_MODE) is not None:
-    #        hvac_mode = kwargs[ATTR_HVAC_MODE]
-    #        await self.async_set_hvac_mode(hvac_mode)
-    #    elif kwargs.get(ATTR_TEMPERATURE) is not None:
-    #        temperature = kwargs[ATTR_TEMPERATURE]
-    #        await self.hass.async_add_executor_job(
-    #            self.data.set_target_temperature, temperature
-    #        )
-    #    await self.coordinator.async_refresh()
+        if slave.operating_mode == OPERATING_MODE_BOOST:
+            return HVACMode.AUTO
+        return REGISTER_TO_HVAC.get(slave.operating_mode)
 
     @property
-    def hvac_mode(self) -> HVACMode:
-        """Return the current operation mode."""
-        try: 
-            if self._keyList["hvac"] in self._hub.slaves[self._deviceID-1].data:
-                hvacValue = self._hub.slaves[self._deviceID-1].data[self._keyList["hvac"]]
-                if (hvacValue == self._stateValues["auto"]): return HVACMode.AUTO
-                elif (hvacValue == self._stateValues["boost"]): return HVACMode.FAN_ONLY
-                elif (hvacValue == self._stateValues["cooling"]): return HVACMode.COOL
-                elif (hvacValue == self._stateValues["heating"]): return HVACMode.HEAT
-                elif (hvacValue == self._stateValues["off"]): return HVACMode.OFF
-                return None
-        except IndexError:
+    def hvac_action(self) -> HVACAction | None:
+        """Return what the device is currently doing."""
+        slave = self.slave
+        if slave is None or slave.active_mode is None:
             return None
+        return ACTIVE_MODE_TO_ACTION.get(slave.active_mode)
 
     @property
-    def hvac_modes(self) -> list[HVACMode]:
-        """Return the list of available operation modes."""
-        return OPERATION_LIST
+    def preset_mode(self) -> str | None:
+        """Return the active preset."""
+        slave = self.slave
+        if slave is None or slave.operating_mode is None:
+            return None
+        if slave.operating_mode == OPERATING_MODE_BOOST:
+            return PRESET_BOOST
+        return PRESET_NONE
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        """Set new operation mode."""
-        hvacValue = 0
-        if   (hvac_mode == HVACMode.AUTO):      hvacValue = self._stateValues["auto"]
-        elif (hvac_mode == HVACMode.FAN_ONLY):  hvacValue = self._stateValues["boost"] 
-        elif (hvac_mode == HVACMode.COOL):      hvacValue = self._stateValues["cooling"] 
-        elif (hvac_mode == HVACMode.HEAT):      hvacValue = self._stateValues["heating"] 
-        elif (hvac_mode == HVACMode.OFF):       hvacValue = self._stateValues["off"] 
-        
-        response = self._hub.write_register(unit=self._deviceID, address=self._address, payload=hvacValue)
-        if response.isError():
-            _LOGGER.error(f"Could not write value {value} to location_{self._deviceID} {self._key}")
-            return
-        
+        """Set the operating mode."""
+        if (value := HVAC_TO_REGISTER.get(hvac_mode)) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_hvac_mode",
+                translation_placeholders={"mode": str(hvac_mode)},
+            )
+        await self.coordinator.async_write_slave(
+            self.slave_id, REG_OPERATING_MODE, value
+        )
 
-    @property
-    def min_temp(self) -> int:
-        """Return the minimum temperature."""
-        return MIN_TEMPERATURE
-
-    @property
-    def max_temp(self) -> int:
-        """Return the maximum temperature."""
-        return MAX_TEMPERATURE
-    
-    async def async_turn_off(self) -> None:
-        await self.async_set_hvac_mode(HVACMode.OFF)
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Enable or disable boost."""
+        if preset_mode == PRESET_BOOST:
+            value = OPERATING_MODE_BOOST
+        else:
+            value = OPERATING_MODE_AUTO
+        await self.coordinator.async_write_slave(
+            self.slave_id, REG_OPERATING_MODE, value
+        )
 
     async def async_turn_on(self) -> None:
-        await self.async_set_hvac_mode(HVACMode.HEATING)
+        """Turn on in automatic mode."""
+        await self.async_set_hvac_mode(HVACMode.AUTO)
+
+    async def async_turn_off(self) -> None:
+        """Turn off."""
+        await self.async_set_hvac_mode(HVACMode.OFF)

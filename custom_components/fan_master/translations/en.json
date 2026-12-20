@@ -1,24 +1,139 @@
 {
   "config": {
-    "title": "Fan Master",
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "title": "Define your Fan Master connection",
+        "title": "Connect to your Fan Master",
+        "description": "Enter the IP address of the Fan Master. Devices in the same network are normally discovered automatically.",
         "data": {
-          "host": "The ip-address of your Fan Master",
-          "name": "The prefix to be used for your Fan Master sensors",
-          "port": "The TCP port on which to connect to the Fan Master",
-		      "modbus_address": "The modbus address",
-          "scan_interval": "The modbus registers polling interval [s]",
-          "number_slaves": "Number of attached fan Devices"
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the Fan Master.",
+          "port": "Modbus TCP port of the Fan Master (default 502)."
+        }
+      },
+      "discovery_confirm": {
+        "title": "Fan Master found",
+        "description": "Do you want to set up the Fan Master with serial number {serial} at {host}? It reports {slaves} coded fan controller(s)."
+      },
+      "reconfigure": {
+        "title": "Reconfigure Fan Master",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the Fan Master.",
+          "port": "Modbus TCP port of the Fan Master (default 502)."
         }
       }
     },
     "error": {
-      "already_configured": "Device is already configured"
+      "cannot_connect": "Failed to connect",
+      "invalid_host": "Invalid hostname or IP address",
+      "invalid_device": "The device did not answer like a Fan Master.",
+      "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "Device is already configured"
+      "already_configured": "Device is already configured",
+      "cannot_connect": "Failed to connect",
+      "not_supported": "The discovered device is not a supported Fan Master.",
+      "reconfigure_successful": "Re-configuration was successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Fan Master options",
+        "data": {
+          "scan_interval": "Polling interval"
+        },
+        "data_description": {
+          "scan_interval": "Time between two reads of the Fan Master in seconds (5-300)."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "dtc": { "name": "Diagnostic trouble code" },
+      "cooling_locked": { "name": "Cooling locked" },
+      "dataset_implausible": { "name": "Parameter dataset implausible" },
+      "window_open": { "name": "Window open" },
+      "sleep": { "name": "Sleeping" },
+      "connectivity": { "name": "Connection" }
+    },
+    "climate": {
+      "fan_controller": {
+        "state_attributes": {
+          "preset_mode": {
+            "name": "Preset",
+            "state": {
+              "none": "None",
+              "boost": "Boost"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "boost_level": { "name": "Boost level" }
+    },
+    "select": {
+      "operating_mode": {
+        "name": "Operating mode",
+        "state": {
+          "off": "Off",
+          "auto": "Auto",
+          "heating": "Heating",
+          "cooling": "Cooling",
+          "boost": "Boost"
+        }
+      }
+    },
+    "sensor": {
+      "fbl_version": { "name": "Bootloader version" },
+      "appl_version": { "name": "Software version" },
+      "worst_dewpoint": { "name": "Worst dew point" },
+      "lowest_supply_temp": { "name": "Lowest supply temperature" },
+      "coded_slaves": { "name": "Coded fan controllers" },
+      "supply_temp": { "name": "Supply temperature" },
+      "supply_temp_raw": { "name": "Supply temperature unfiltered" },
+      "return_temp": { "name": "Return temperature" },
+      "room_temp": { "name": "Room temperature" },
+      "humidity": { "name": "Humidity" },
+      "dewpoint": { "name": "Dew point" },
+      "fan_speed": { "name": "Fan speed" },
+      "fan_rpm": { "name": "Fan {fan} speed" },
+      "active_mode": {
+        "name": "Active mode",
+        "state": {
+          "off": "Off",
+          "boost": "Boost",
+          "heating": "Heating",
+          "cooling": "Cooling"
+        }
+      },
+      "rssi_last": { "name": "Signal strength" },
+      "rssi_filtered": { "name": "Signal strength (filtered)" },
+      "lqi": { "name": "Link quality" },
+      "sw_version": { "name": "Software version" }
+    },
+    "switch": {
+      "debug_mode": { "name": "Debug mode" }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Could not read data from the Fan Master."
+    },
+    "write_failed": {
+      "message": "Could not write to fan controller {slave}."
+    },
+    "unsupported_hvac_mode": {
+      "message": "The operating mode {mode} is not supported."
     }
   }
 }
