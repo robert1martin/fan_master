@@ -1,4 +1,4 @@
-"""First-come-first-serve diagnostic session: occupy the device port only while needed."""
+"""First-come-first-serve diagnostic session (port only occupied while needed)."""
 
 from __future__ import annotations
 

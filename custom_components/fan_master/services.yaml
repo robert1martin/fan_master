@@ -1,0 +1,17 @@
+diagnostic_probe:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: fan_master
+    slaves:
+      required: false
+      example: "[1, 2]"
+      selector:
+        object:
+    read_dtcs:
+      required: false
+      default: false
+      selector:
+        boolean:

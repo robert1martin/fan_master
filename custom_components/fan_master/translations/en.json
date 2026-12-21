@@ -49,10 +49,12 @@
       "init": {
         "title": "Fan Master options",
         "data": {
-          "scan_interval": "Polling interval"
+          "scan_interval": "Polling interval",
+          "diag_port": "Diagnostic port"
         },
         "data_description": {
-          "scan_interval": "Time between two reads of the Fan Master in seconds (5-300)."
+          "scan_interval": "Time between two reads of the Fan Master in seconds (5-300).",
+          "diag_port": "TCP port of the diagnostic interface (default 10000). Only used for diagnostics, parameters and firmware updates."
         }
       }
     }
@@ -113,6 +115,26 @@
       "debug_mode": { "name": "Debug mode" }
     }
   },
+  "services": {
+    "diagnostic_probe": {
+      "name": "Diagnostic probe",
+      "description": "Reads identification data (versions, device ID, serial number, application state) of the Fan Master and its fan controllers via the diagnostic interface. Read only – nothing is written to the devices. The diagnostic port is only occupied during the call.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Fan Master",
+          "description": "The Fan Master to query."
+        },
+        "slaves": {
+          "name": "Fan controllers",
+          "description": "List of fan controller IDs (1-30) to query. Default: all coded fan controllers."
+        },
+        "read_dtcs": {
+          "name": "Read fault memory",
+          "description": "Also read the diagnostic trouble codes."
+        }
+      }
+    }
+  },
   "issues": {
     "legacy_entry": {
       "title": "Outdated Fan Master entry",
@@ -120,6 +142,15 @@
     }
   },
   "exceptions": {
+    "invalid_config_entry": {
+      "message": "The selected entry is not a Fan Master."
+    },
+    "diag_port_busy": {
+      "message": "The diagnostic port of the Fan Master is in use (e.g. by the PC diagnostic tool). Try again later."
+    },
+    "diag_failed": {
+      "message": "Diagnostic communication failed: {error}"
+    },
     "update_failed": {
       "message": "Could not read data from the Fan Master."
     },

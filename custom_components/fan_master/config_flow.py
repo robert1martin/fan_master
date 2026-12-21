@@ -19,8 +19,10 @@ from homeassistant.util.network import is_host_valid
 
 from .api import FanMasterConnectionError, FanMasterResponseError, async_probe
 from .const import (
+    CONF_DIAG_PORT,
     CONF_MASTER_ID,
     CONF_SERIAL,
+    DEFAULT_DIAG_PORT,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -58,6 +60,7 @@ OPTIONS_SCHEMA = probatio.Schema(
                 unit_of_measurement="s",
             )
         ),
+        probatio.Required(CONF_DIAG_PORT, default=DEFAULT_DIAG_PORT): PORT_SELECTOR,
     }
 )
 
@@ -292,7 +295,10 @@ class FanMasterOptionsFlow(OptionsFlowWithReload):
         """Manage the options."""
         if user_input is not None:
             return self.async_create_entry(
-                data={CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL])}
+                data={
+                    CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
+                    CONF_DIAG_PORT: int(user_input[CONF_DIAG_PORT]),
+                }
             )
 
         return self.async_show_form(

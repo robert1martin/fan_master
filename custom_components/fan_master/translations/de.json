@@ -49,10 +49,12 @@
       "init": {
         "title": "Fan-Master-Optionen",
         "data": {
-          "scan_interval": "Abfrageintervall"
+          "scan_interval": "Abfrageintervall",
+          "diag_port": "Diagnose-Port"
         },
         "data_description": {
-          "scan_interval": "Zeit zwischen zwei Abfragen des Fan Masters in Sekunden (5-300)."
+          "scan_interval": "Zeit zwischen zwei Abfragen des Fan Masters in Sekunden (5-300).",
+          "diag_port": "TCP-Port der Diagnoseschnittstelle (Standard 10000). Wird nur für Diagnose, Parameter und Firmware-Updates verwendet."
         }
       }
     }
@@ -113,6 +115,26 @@
       "debug_mode": { "name": "Debug-Modus" }
     }
   },
+  "services": {
+    "diagnostic_probe": {
+      "name": "Diagnose-Abfrage",
+      "description": "Liest Identifikationsdaten (Versionen, Geräte-ID, Seriennummer, Applikationsstatus) des Fan Masters und seiner Lüfter-Controller über die Diagnoseschnittstelle. Nur lesend – es wird nichts auf die Geräte geschrieben. Der Diagnose-Port wird nur während des Aufrufs belegt.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Fan Master",
+          "description": "Der abzufragende Fan Master."
+        },
+        "slaves": {
+          "name": "Lüfter-Controller",
+          "description": "Liste der Lüfter-Controller-IDs (1-30). Standard: alle codierten Lüfter-Controller."
+        },
+        "read_dtcs": {
+          "name": "Fehlerspeicher lesen",
+          "description": "Zusätzlich die Fehlercodes auslesen."
+        }
+      }
+    }
+  },
   "issues": {
     "legacy_entry": {
       "title": "Veralteter Fan-Master-Eintrag",
@@ -120,6 +142,15 @@
     }
   },
   "exceptions": {
+    "invalid_config_entry": {
+      "message": "Der ausgewählte Eintrag ist kein Fan Master."
+    },
+    "diag_port_busy": {
+      "message": "Der Diagnose-Port des Fan Masters ist belegt (z. B. durch das PC-Diagnosetool). Bitte später erneut versuchen."
+    },
+    "diag_failed": {
+      "message": "Diagnosekommunikation fehlgeschlagen: {error}"
+    },
     "update_failed": {
       "message": "Die Daten konnten nicht vom Fan Master gelesen werden."
     },

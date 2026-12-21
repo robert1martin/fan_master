@@ -1,4 +1,4 @@
-"""TCP transport and framing for the Fan Master UDS diagnostic protocol (pure asyncio)."""
+"""TCP transport and framing of the Fan Master UDS diagnostic protocol."""
 
 from __future__ import annotations
 
