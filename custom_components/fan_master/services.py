@@ -40,6 +40,7 @@ SERVICE_READ_PARAMETERS = "read_parameters"
 
 PARAMCFG_DIR = Path(__file__).parent / "paramcfg"
 LAYOUT_HASH_OFFSET = 4
+PARAM_HEADER_SIZE = 8
 
 # Master only: supply and RTC battery voltage (raw u16 big endian)
 MASTER_EXTRA_DIDS = {"supply_voltage_raw": 0x0014, "rtc_battery_raw": 0x0050}
@@ -181,7 +182,17 @@ async def _async_read_parameters(call: ServiceCall) -> ServiceResponse:
                         "error": f"unknown device id {info.device_id}"
                     },
                 )
-            raw = await read_param_block(client, PARAM_ADDRESS[info.device_id], 0x800)
+            address = PARAM_ADDRESS[info.device_id]
+            header = await read_param_block(client, address, PARAM_HEADER_SIZE)
+            layout_hash = int.from_bytes(
+                header[LAYOUT_HASH_OFFSET : LAYOUT_HASH_OFFSET + 4], "little"
+            )
+            schema = await hass.async_add_executor_job(
+                _load_schema, info.device_id, layout_hash
+            )
+            raw = await read_param_block(
+                client, address, schema.block_size if schema else 64
+            )
     except DiagBusyError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="diag_port_busy"
@@ -193,9 +204,6 @@ async def _async_read_parameters(call: ServiceCall) -> ServiceResponse:
             translation_placeholders={"error": str(err)},
         ) from err
 
-    layout_hash = int.from_bytes(
-        raw[LAYOUT_HASH_OFFSET : LAYOUT_HASH_OFFSET + 4], "little"
-    )
     response: dict[str, Any] = {
         "device": subsystem_id,
         "device_id": info.device_id,
@@ -203,9 +211,6 @@ async def _async_read_parameters(call: ServiceCall) -> ServiceResponse:
         "layout_hash": f"{layout_hash:08x}",
         "header_raw": raw[:8].hex(" "),
     }
-    schema = await hass.async_add_executor_job(
-        _load_schema, info.device_id, layout_hash
-    )
     if schema is None:
         response["error"] = "no bundled parameter description for this layout hash"
         response["raw_head"] = raw[:64].hex(" ")

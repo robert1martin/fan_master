@@ -63,7 +63,7 @@ def encode_frame(subsystem_id: int, pdu: bytes) -> bytes:
         bytes(
             [
                 SYNC,
-                (PROTOCOL_VERSION << 4) | ((length >> 8) & 0x03),
+                (PROTOCOL_VERSION << 4) | ((length >> 8) & 0x0F),
                 length & 0xFF,
                 crc >> 8,
                 crc & 0xFF,
@@ -91,7 +91,7 @@ class FrameDecoder:
                 del self._buf[:idx]
             if len(self._buf) < HEADER_LEN:
                 break
-            length = ((self._buf[1] & 0x03) << 8) | self._buf[2]
+            length = ((self._buf[1] & 0x0F) << 8) | self._buf[2]
             version = self._buf[1] >> 4
             if version != PROTOCOL_VERSION or length == 0:
                 _LOGGER.debug("Bad header %s, resync", self._buf[:HEADER_LEN].hex())

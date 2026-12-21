@@ -148,3 +148,11 @@ def test_port_busy_when_device_drops() -> None:
                     pass
 
     run(body)
+
+
+def test_frame_length_above_1023_roundtrip():
+    """Lengths use 4 bits in byte 1 (firmware: up to 1040 byte PDUs)."""
+    pdu = bytes([0x63]) + bytes(range(256)) * 4  # 1025 bytes
+    frame = encode_frame(5, pdu)
+    assert frame[1] == 0x14 and frame[2] == 0x01
+    assert FrameDecoder().feed(frame) == [(5, pdu)]
