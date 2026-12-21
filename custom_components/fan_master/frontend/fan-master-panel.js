@@ -18,6 +18,9 @@ const TEXTS = {
     confirmWrite: "Write these parameters?", writeWarn: "The device will be put into the bootloader and restarted. For the master, Modbus is interrupted for about 20 s. A backup is saved automatically before writing.",
     writeOk: "Parameters written and verified.", defaultLbl: "Default", showBackups: "Show backups", restore: "Restore",
     confirmRestore: "Restore this backup? The device will be restarted.", noBackups: "No backups.", backups: "Backups", validErr: "Validation",
+    badNum: "Invalid number", outOfRange: "Value out of range", strTooLong: "Too long (max {n} bytes)", storedAs: "will be stored as",
+    typed: "entered", invalidN: "invalid", checkFailed: "Validation failed", backupCreate: "Create backup", backupDone: "Backup saved:",
+    backupAll: "Back up all devices", backupAllRes: "Backup", okN: "ok", failedN: "failed", reason: "Reason", reasonManual: "manual", reasonBefore: "before write",
   },
   de: {
     title: "Fan Master Diagnose", identifyAll: "Alle Ger\u00e4te identifizieren", master: "Master",
@@ -37,9 +40,13 @@ const TEXTS = {
     confirmWrite: "Diese Parameter schreiben?", writeWarn: "Das Ger\u00e4t wird daf\u00fcr in den Bootloader versetzt und neu gestartet. Beim Master ist Modbus daf\u00fcr ca. 20 s unterbrochen. Vor dem Schreiben wird automatisch ein Backup gespeichert.",
     writeOk: "Parameter geschrieben und verifiziert.", defaultLbl: "Standard", showBackups: "Backups anzeigen", restore: "Wiederherstellen",
     confirmRestore: "Dieses Backup wiederherstellen? Das Ger\u00e4t wird neu gestartet.", noBackups: "Keine Backups.", backups: "Backups", validErr: "Pr\u00fcfung",
+    badNum: "Ung\u00fcltige Zahl", outOfRange: "Wert au\u00dferhalb", strTooLong: "Zu lang (max. {n} Bytes)", storedAs: "wird gespeichert als",
+    typed: "eingegeben", invalidN: "ung\u00fcltig", checkFailed: "Pr\u00fcfung fehlgeschlagen", backupCreate: "Backup erstellen", backupDone: "Backup gespeichert:",
+    backupAll: "Alle Ger\u00e4te sichern", backupAllRes: "Backup", okN: "ok", failedN: "fehlgeschlagen", reason: "Grund", reasonManual: "manuell", reasonBefore: "vor Schreiben",
   },
 };
 
+const INT_RANGE = { uint8_t: [0, 255], int8_t: [-128, 127], uint16_t: [0, 65535], int16_t: [-32768, 32767], uint32_t: [0, 4294967295], int32_t: [-2147483648, 2147483647] };
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const STYLE = `
@@ -73,6 +80,8 @@ details.grp { border: 1px solid var(--divider-color); border-radius: 8px; margin
 details.grp > summary { cursor: pointer; padding: 8px 0; font-weight: 500; }
 .prow { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(140px, 1fr) 2fr; gap: 8px; align-items: center; padding: 4px 6px; border-top: 1px solid var(--divider-color); }
 .prow.chg { background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+.prow input.bad { border-color: var(--error-color, #db4437); }
+.phint { font-size: 12px; margin-top: 2px; } .phint.err { color: var(--error-color, #db4437); } .phint.warn { color: var(--warning-color, #ffa600); }
 .prow input[type=text], .prow input[type=number] { width: 100%; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--divider-color); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 .dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color, #ffa600); margin-left: 6px; vertical-align: middle; }
 .prow.ndef .dot { display: inline-block; }
@@ -98,6 +107,7 @@ class FanMasterPanel extends HTMLElement {
     this._paramEdits = {};   // key -> {paramName: editedValue}
     this._pFilter = ""; this._pOnlyDiff = false; this._pOpen = new Set();
     this._backups = {};      // key -> list | undefined
+    this._backupAllRes = {}; // entry_id -> {ok, failed:[names]}
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("input", (e) => this._onParamInput(e));
     this.shadowRoot.addEventListener("change", (e) => this._onParamInput(e));
@@ -195,25 +205,76 @@ class FanMasterPanel extends HTMLElement {
     else if (act === "p_onlydiff") { this._pOnlyDiff = !this._pOnlyDiff; this._render(); }
     else if (act === "p_write") this._paramWrite(entry, dev);
     else if (act === "p_backups") this._loadBackups(entry, dev);
+    else if (act === "p_backup") this._paramBackup(entry, dev);
+    else if (act === "backup_all") this._backupAll(entry);
     else if (act === "p_restore") this._paramRestore(entry, dev, el.dataset.file);
   }
 
   // -- parameters ---------------------------------------------------------
   _pSame(p, a, b) {
-    if (p.type === "number") return Math.abs(Number(a) - Number(b)) < 1e-6;
+    if (p.type === "number") { const x = Number(a), y = Number(b); return Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(x), Math.abs(y)); }
     if (p.type === "bool") return !!a === !!b;
     return String(a ?? "") === String(b ?? "");
   }
-  _pCurrent(key, p, data) { const ed = this._paramEdits[key]; return ed && p.name in ed ? ed[p.name] : data.values[p.name]; }
+  // Locale independent: one optional "," or "." as decimal separator, no thousands separators.
+  _pParse(s) {
+    const v = String(s ?? "").replace(/\s+/g, "");
+    if (!/^-?(\d+([.,]\d+)?|[.,]\d+)$/.test(v)) return null;
+    return Number(v.replace(",", "."));
+  }
+  _pFmt(x) { return String(Number(Number(x).toPrecision(6))); }
+  _pRangeErr(p) {
+    const lo = p.min == null ? "-\u221e" : this._pFmt(p.min), hi = p.max == null ? "\u221e" : this._pFmt(p.max);
+    return `${this._t.outOfRange} ${lo} \u2026 ${hi}`;
+  }
+  // Mirrors ParamDef.encode/decode of the backend: returns {err} or {num, eff}.
+  _pEval(p, raw) {
+    const num = this._pParse(raw);
+    if (num === null || !Number.isFinite(num)) return { err: this._t.badNum };
+    if ((p.min != null && num < p.min) || (p.max != null && num > p.max)) return { err: this._pRangeErr(p) };
+    let eff = num;
+    if (p.raw_type === "float") eff = Math.fround(num);
+    else if (p.int) {
+      const sc = p.scaling || 1, off = p.scaling_offset || 0, r = INT_RANGE[p.raw_type];
+      let rv = (num - off) / sc;
+      if (r && (rv < r[0] || rv > r[1])) return { err: this._pRangeErr(p) };
+      rv = rv < 0 ? Math.ceil(rv - 0.5) : Math.floor(rv + 0.5); // half away from zero
+      if (r && (rv < r[0] || rv > r[1])) return { err: this._pRangeErr(p) };
+      eff = rv * sc + off;
+    }
+    return { num, eff };
+  }
+  // State of one parameter: edited?, error, effective value, change flag, hint.
+  _pState(key, p, data) {
+    const ed = this._paramEdits[key]; const edited = !!ed && p.name in ed; const old = data.values[p.name];
+    const st = { edited, old, cur: old, eff: old, err: null, hint: "", chg: false, raw: old };
+    if (!edited) return st;
+    const raw = (st.raw = ed[p.name]);
+    if (p.type === "number") {
+      const ev = this._pEval(p, raw);
+      if (ev.err) { st.err = ev.err; return st; }
+      st.cur = st.eff = ev.eff; st.chg = !this._pSame(p, ev.eff, old);
+      if (Math.abs(ev.eff - ev.num) > 1e-9 * Math.max(1, Math.abs(ev.num)) && this._pFmt(ev.eff) !== this._pFmt(ev.num)) st.hint = `${this._t.storedAs} ${this._pFmt(ev.eff)} ${p.unit || ""}`.trim();
+    } else if (p.type === "string") {
+      if (new TextEncoder().encode(String(raw)).length > p.maxlen) { st.err = this._t.strTooLong.replace("{n}", p.maxlen); return st; }
+      st.cur = st.eff = String(raw); st.chg = st.cur !== String(old ?? "");
+    } else { st.cur = st.eff = !!raw; st.chg = !!raw !== !!old; }
+    return st;
+  }
   _pChanges(key) {
     const data = this._params[key]?.data; const out = [];
     if (!data) return out;
     for (const p of data.schema) {
-      const cur = this._pCurrent(key, p, data);
-      if (cur !== "" && cur != null && !this._pSame(p, cur, data.values[p.name])) out.push({ p, old: data.values[p.name], cur });
+      const st = this._pState(key, p, data);
+      if (st.edited && !st.err && st.chg) out.push({ p, old: st.old, cur: st.cur, typed: st.raw, hint: !!st.hint });
     }
     return out;
   }
+  _pInvalid(key) {
+    const data = this._params[key]?.data; if (!data) return [];
+    return data.schema.map((p) => ({ p, st: this._pState(key, p, data) })).filter((x) => x.st.err);
+  }
+  _pHint(st) { return st.err ? { cls: "err", text: st.err } : st.hint ? { cls: "warn", text: st.hint } : { cls: "", text: "" }; }
   _onParamInput(e) {
     const el = e.target;
     if (el?.id === "psearch") { this._pFilter = el.value; this._refreshParamList(); return; }
@@ -222,20 +283,22 @@ class FanMasterPanel extends HTMLElement {
     const key = this._key(this._view.entry_id, this._view.device);
     const data = this._params[key]?.data; const p = data?.schema.find((x) => x.name === name);
     if (!p) return;
-    const val = p.type === "bool" ? el.checked : p.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value;
-    (this._paramEdits[key] ||= {})[name] = val;
+    (this._paramEdits[key] ||= {})[name] = p.type === "bool" ? el.checked : el.value;
     const row = el.closest(".prow");
     if (row) {
-      const eff = val === "" ? data.values[name] : val;
-      row.classList.toggle("chg", !this._pSame(p, eff, data.values[name]));
-      row.classList.toggle("ndef", !this._pSame(p, eff, p.default));
+      const st = this._pState(key, p, data); const h = this._pHint(st);
+      row.classList.toggle("chg", st.chg);
+      row.classList.toggle("ndef", !this._pSame(p, st.eff, p.default));
+      el.classList.toggle("bad", !!st.err);
+      const hel = row.querySelector(".phint"); if (hel) { hel.className = `phint ${h.cls}`; hel.textContent = h.text; }
     }
     this._updatePending(key);
   }
+  _pendingText(n, m) { const t = this._t; return `${n} ${t.pending}${m ? `, ${m} ${t.invalidN}` : ""}`; }
   _updatePending(key) {
-    const n = this._pChanges(key).length;
-    const el = this.shadowRoot.querySelector("#pending"); if (el) el.textContent = `${n} ${this._t.pending}`;
-    const w = this.shadowRoot.querySelector('[data-act="p_write"]'); if (w) w.disabled = !n || !!this._job;
+    const n = this._pChanges(key).length, m = this._pInvalid(key).length;
+    const el = this.shadowRoot.querySelector("#pending"); if (el) { el.textContent = this._pendingText(n, m); el.classList.toggle("err", m > 0); }
+    const w = this.shadowRoot.querySelector('[data-act="p_write"]'); if (w) w.disabled = !n || m > 0 || !!this._job;
   }
   _refreshParamList() {
     const { entry_id: eid, device } = this._view; const key = this._key(eid, device);
@@ -250,16 +313,44 @@ class FanMasterPanel extends HTMLElement {
   }
   _paramAllDefault(eid, device) {
     const key = this._key(eid, device); const data = this._params[key]?.data; if (!data) return;
-    this._paramEdits[key] = Object.fromEntries(data.schema.map((p) => [p.name, p.default]));
+    this._paramEdits[key] = Object.fromEntries(data.schema.map((p) => [p.name, p.type === "number" ? String(p.default) : p.default]));
     this._render();
   }
   async _paramWrite(eid, device) {
     const key = this._key(eid, device); const t = this._t;
+    if (this._pInvalid(key).length) return;
     const ch = this._pChanges(key); if (!ch.length) return;
-    const lines = ch.map((c) => `${c.p.name.replace(/^Param\./, "")}: ${c.old} \u2192 ${c.cur}`).join("\n");
-    if (!confirm(`${t.confirmWrite}\n\n${lines}\n\n${t.writeWarn}`)) return;
     const changes = Object.fromEntries(ch.map((c) => [c.p.name, c.cur]));
+    let chk;
+    try { chk = await this._hass.callWS({ type: "fan_master/diag/params_check", entry_id: eid, device, changes }); }
+    catch (err) { this._notice = { type: "error", text: this._errText(err) }; this._render(); return; }
+    if (!chk.valid) {
+      const msg = Object.entries(chk.errors).map(([n, m]) => `${n.replace(/^Param\./, "")}: ${m}`).join("; ");
+      this._notice = { type: "error", text: `${t.checkFailed}: ${msg}` }; this._render(); return;
+    }
+    const lines = ch.map((c) => {
+      const eff = chk.effective?.[c.p.name] ?? c.cur;
+      return `${c.p.name.replace(/^Param\./, "")}: ${c.old} \u2192 ${eff}${c.hint ? ` (${t.typed}: ${c.typed})` : ""}`;
+    }).join("\n");
+    if (!confirm(`${t.confirmWrite}\n\n${lines}\n\n${t.writeWarn}`)) return;
     await this._paramWriteCall({ type: "fan_master/diag/params_write", entry_id: eid, device, changes }, key, eid, device);
+  }
+  async _paramBackup(eid, device) {
+    const r = await this._call("fan_master/diag/params_backup", eid, device);
+    if (r) { this._notice = { type: "success", text: `${this._t.backupDone} ${r.filename}` }; this._backups[this._key(eid, device)] = await this._hass.callWS({ type: "fan_master/diag/params_backups", entry_id: eid, device }).catch(() => undefined); }
+    this._render();
+  }
+  async _backupAll(eid) {
+    const key = `${eid}:all`; const entry = this._entries.find((e) => e.entry_id === eid); if (!entry) return;
+    this._busy.add(key); delete this._backupAllRes[eid]; this._render();
+    try {
+      const r = (await this._hass.callWS({ type: "fan_master/diag/params_backup_all", entry_id: eid })).results;
+      const name = (d) => (Number(d) === 0 ? this._t.master : entry.slaves.find((s) => s.id === Number(d))?.name || `${this._t.slave} ${d}`);
+      const ids = Object.keys(r);
+      this._backupAllRes[eid] = { ok: ids.filter((d) => r[d].ok).length, failed: ids.filter((d) => !r[d].ok).map((d) => `${name(d)} (${r[d].error})`) };
+      for (const d of ids) this._backups[this._key(eid, Number(d))] = undefined;
+    } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    finally { this._busy.delete(key); this._render(); }
   }
   async _paramRestore(eid, device, file) {
     if (!confirm(this._t.confirmRestore)) return;
@@ -285,19 +376,20 @@ class FanMasterPanel extends HTMLElement {
     const q = this._pFilter.trim().toLowerCase(); const dis = this._job ? "disabled" : "";
     const groups = new Map();
     for (const p of data.schema) {
-      const cur = this._pCurrent(key, p, data);
-      const ndef = !this._pSame(p, cur, p.default);
+      const st = this._pState(key, p, data);
+      const ndef = !this._pSame(p, st.eff, p.default);
       if (q && !p.name.toLowerCase().includes(q)) continue;
       if (this._pOnlyDiff && !ndef) continue;
-      const chg = !this._pSame(p, cur === "" ? data.values[p.name] : cur, data.values[p.name]);
+      const chg = st.chg;
+      const h = this._pHint(st);
       let input;
-      if (p.type === "bool") input = `<input type="checkbox" data-pname="${esc(p.name)}" ${cur ? "checked" : ""} ${dis}>`;
-      else if (p.type === "string") input = `<input type="text" data-pname="${esc(p.name)}" maxlength="${p.maxlen}" value="${esc(cur)}" ${dis}>`;
-      else input = `<input type="number" data-pname="${esc(p.name)}" min="${p.min ?? ""}" max="${p.max ?? ""}" step="${p.step ?? "any"}" value="${esc(cur)}" ${dis}>`;
+      if (p.type === "bool") input = `<input type="checkbox" data-pname="${esc(p.name)}" ${st.cur ? "checked" : ""} ${dis}>`;
+      else if (p.type === "string") input = `<input type="text" data-pname="${esc(p.name)}" class="${st.err ? "bad" : ""}" value="${esc(st.raw)}" ${dis}>`;
+      else input = `<input type="text" inputmode="decimal" autocomplete="off" data-pname="${esc(p.name)}" class="${st.err ? "bad" : ""}" value="${esc(st.raw)}" ${dis}>`;
       const dflt = p.type === "bool" ? (p.default ? "\u2713" : "\u2717") : p.default;
       const row = `<div class="prow ${chg ? "chg" : ""} ${ndef ? "ndef" : ""}" title="${esc(p.doc || p.name)}">
         <div>${esc(p.label)}<span class="dot"></span>${p.doc ? `<div class="sec">${esc(p.doc)}</div>` : ""}</div>
-        <div>${input} ${esc(p.unit || "")}</div><div class="sec">${esc(t.defaultLbl)}: ${esc(dflt)} ${esc(p.unit || "")}</div></div>`;
+        <div>${input} ${esc(p.unit || "")}<div class="phint ${h.cls}">${esc(h.text)}</div></div><div class="sec">${esc(t.defaultLbl)}: ${esc(dflt)} ${esc(p.unit || "")}</div></div>`;
       if (!groups.has(p.group)) groups.set(p.group, []);
       groups.get(p.group).push(row);
     }
@@ -310,7 +402,7 @@ class FanMasterPanel extends HTMLElement {
     const readBtn = `<button class="btn" data-act="p_read" ${d} ${disabled}>${esc(t.read)}</button>`;
     let main = `<p class="sec">${esc(t.notRead)}</p>${readBtn}`;
     if (data) {
-      const n = this._pChanges(key).length;
+      const n = this._pChanges(key).length, m = this._pInvalid(key).length;
       main = `<div class="toolbar">${readBtn}
         <span class="badge ${data.valid ? "ok" : "err"}" title="${esc(data.validation_error || "")}">${esc(data.valid ? t.valid : t.invalid)}</span>
         <span class="sec">${esc(t.appl)} ${esc(data.appl_version)} \u2022 ${esc(data.layout_hash)}</span></div>
@@ -319,13 +411,13 @@ class FanMasterPanel extends HTMLElement {
         <button class="btn ${this._pOnlyDiff ? "" : "flat"}" data-act="p_onlydiff">${esc(t.onlyDiff)}</button>
         <button class="btn flat" data-act="p_discard" ${d} ${disabled}>${esc(t.discard)}</button>
         <button class="btn flat" data-act="p_default" ${d} ${disabled}>${esc(t.allDefault)}</button>
-        <button class="btn" data-act="p_write" ${d} ${!n || this._job || this._busy.has(key) ? "disabled" : ""}>${esc(t.write)}</button>
-        <span class="sec" id="pending">${n} ${esc(t.pending)}</span></div>
+        <button class="btn" data-act="p_write" ${d} ${!n || m || this._job || this._busy.has(key) ? "disabled" : ""}>${esc(t.write)}</button>
+        <span class="sec ${m ? "err" : ""}" id="pending">${esc(this._pendingText(n, m))}</span></div>
         <div id="plist">${this._renderParamList(key)}</div>`;
     }
     const bl = this._backups[key];
-    const rows = bl && bl.length ? `<table>${bl.map((b) => `<tr><td>${esc(b.timestamp)}</td><td>${esc(b.appl_version)}</td><td><button class="btn flat" data-act="p_restore" ${d} data-file="${esc(b.filename)}" ${disabled}>${esc(t.restore)}</button></td></tr>`).join("")}</table>` : `<p class="sec">${esc(t.noBackups)}</p>`;
-    const backups = `<h2 style="margin-top:16px">${esc(t.backups)}</h2><button class="btn flat" data-act="p_backups" ${d} ${disabled}>${esc(t.showBackups)}</button>${bl ? rows : ""}`;
+    const rows = bl && bl.length ? `<table>${bl.map((b) => `<tr><td>${esc(b.timestamp)}</td><td>${esc(b.appl_version)}</td><td>${esc(b.reason === "manual" ? t.reasonManual : t.reasonBefore)}</td><td><button class="btn flat" data-act="p_restore" ${d} data-file="${esc(b.filename)}" ${disabled}>${esc(t.restore)}</button></td></tr>`).join("")}</table>` : `<p class="sec">${esc(t.noBackups)}</p>`;
+    const backups = `<h2 style="margin-top:16px">${esc(t.backups)}</h2><button class="btn flat" data-act="p_backups" ${d} ${disabled}>${esc(t.showBackups)}</button><button class="btn flat" data-act="p_backup" ${d} ${disabled}>${esc(t.backupCreate)}</button>${bl ? rows : ""}`;
     return main + backups;
   }
 
@@ -349,6 +441,7 @@ class FanMasterPanel extends HTMLElement {
     const t = this._t;
     if (!this._entries.length) return `<div class="card">${esc(t.noEntries)}</div>`;
     return this._entries.map((e) => {
+      let r;
       const m = e.master;
       const mkey = this._key(e.entry_id, 0);
       const anyBusy = [...this._busy].some((k) => k.startsWith(e.entry_id + ":"));
@@ -366,6 +459,8 @@ class FanMasterPanel extends HTMLElement {
       return `<div class="card"><h2>Fan Master ${esc(e.title)}</h2>
         <div class="sec">${esc(t.host)}: ${esc(e.host)} \u2022 ${esc(t.fw)}: ${esc(m.appl_version)} (FBL ${esc(m.fbl_version)}) \u2022 ${esc(t.dataset)}: ${m.dataset_plausible ? t.yes : t.no}</div>
         <button class="btn" data-act="identify_all" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job ? "disabled" : ""}>${esc(t.identifyAll)}</button>
+        <button class="btn flat" data-act="backup_all" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job ? "disabled" : ""}>${esc(t.backupAll)}</button>${this._busy.has(e.entry_id + ":all") ? ' <span class="spin"></span>' : ""}
+        ${this._backupAllRes[e.entry_id] ? (r = this._backupAllRes[e.entry_id], `<div class="${r.failed.length ? "err" : "ok"} sec">${esc(t.backupAllRes)}: ${r.ok} ${esc(t.okN)}${r.failed.length ? `, ${r.failed.length} ${esc(t.failedN)}: ${esc(r.failed.join("; "))}` : ""}</div>`) : ""}
         <div class="grid" style="margin-top:12px">${card(0, t.master, m.appl_version || "", true, m.dtc, "", m.identification)}${slaves}</div>
         ${this._errors[mkey] ? "" : ""}</div>`;
     }).join("");

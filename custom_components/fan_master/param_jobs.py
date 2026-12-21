@@ -20,6 +20,8 @@ from .diag.params import (
     ParamBlockError,
     ParamDef,
     ParamSchema,
+    ParamValueError,
+    effective_value,
     read_param_block,
 )
 from .diag_manager import get_diag_manager
@@ -40,6 +42,10 @@ _INT_RANGE = {
     "uint32_t": (0, 0xFFFFFFFF),
     "int32_t": (-0x80000000, 0x7FFFFFFF),
 }
+
+
+# Last read schema per (entry_id, device) for server-side checks without device I/O.
+_SCHEMA_CACHE: dict[tuple[str, int], ParamSchema] = {}
 
 
 def _load_schema(device_id: int, layout_hash: int) -> ParamSchema | None:
@@ -66,6 +72,9 @@ def _schema_entry(p: ParamDef) -> dict[str, Any]:
         "scaling": p.scaling,
         "default": _json_value(p.default),
         "size": p.size,
+        "raw_type": p.type,
+        "scaling_offset": p.scaling_offset,
+        "int": p.type in _INT_RANGE,
     }
     if p.type == "bool":
         entry["type"] = "bool"
@@ -152,6 +161,7 @@ async def async_read_params(
                 f"no bundled parameter description for layout {block.layout_hash:08x}"
             )
         values, valid, err = _parse(block)
+        _SCHEMA_CACHE[(entry.entry_id, device)] = block.schema
         result["valid"] = valid
         if err:
             result["validation_error"] = err
@@ -178,6 +188,44 @@ def _write_backup(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
+def _backup_payload(
+    entry: ConfigEntry,
+    device: int,
+    block: _DeviceBlock,
+    values: dict[str, Any],
+    stamp: datetime,
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "timestamp": stamp.isoformat(timespec="seconds"),
+        "entry_id": entry.entry_id,
+        "device": device,
+        "device_id": block.device_id,
+        "appl_version": block.appl_version,
+        "layout_hash": f"{block.layout_hash:08x}",
+        "reason": reason,
+        "values": {k: _json_value(v) for k, v in values.items()},
+        "raw_hex": block.raw.hex(),
+    }
+
+
+async def _save_backup(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device: int,
+    block: _DeviceBlock,
+    values: dict[str, Any],
+    reason: str,
+) -> str:
+    stamp = datetime.now()  # noqa: DTZ005
+    filename = f"{_prefix(entry, device)}{stamp:%Y%m%d_%H%M%S}.json"
+    payload = _backup_payload(entry, device, block, values, stamp, reason)
+    await hass.async_add_executor_job(
+        _write_backup, _backup_dir(hass) / filename, payload
+    )
+    return filename
+
+
 def _list_backups(directory: Path, prefix: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if not directory.is_dir():
@@ -192,6 +240,7 @@ def _list_backups(directory: Path, prefix: str) -> list[dict[str, Any]]:
                 "filename": path.name,
                 "timestamp": data.get("timestamp"),
                 "appl_version": data.get("appl_version"),
+                "reason": data.get("reason") or "before_write",
             }
         )
     return out
@@ -282,26 +331,19 @@ async def async_write_params(
             raise FlashError(
                 f"no bundled parameter description for layout {block.layout_hash:08x}"
             )
+        _SCHEMA_CACHE[(entry.entry_id, device)] = schema
         values, valid, _ = _parse(block)
         if not valid:
             _LOGGER.warning("Parameter block of device %s invalid, rewriting", device)
         merged = {**values, **changes}
         new_block = schema.build_block(merged)  # ParamValueError before any download
+        written: dict[str, Any] = {}
+        for name, value in changes.items():
+            if (pdef := schema.param(name)) is not None:
+                written[name] = _json_value(effective_value(pdef, value))
 
-        stamp = datetime.now()  # noqa: DTZ005
-        filename = f"{_prefix(entry, device)}{stamp:%Y%m%d_%H%M%S}.json"
-        payload = {
-            "timestamp": stamp.isoformat(timespec="seconds"),
-            "entry_id": entry.entry_id,
-            "device": device,
-            "device_id": block.device_id,
-            "appl_version": block.appl_version,
-            "layout_hash": f"{block.layout_hash:08x}",
-            "values": {k: _json_value(v) for k, v in values.items()},
-            "raw_hex": block.raw.hex(),
-        }
-        await hass.async_add_executor_job(
-            _write_backup, _backup_dir(hass) / filename, payload
+        filename = await _save_backup(
+            hass, entry, device, block, values, "before_write"
         )
 
         def _progress(pct: float, msg: str) -> None:
@@ -326,7 +368,7 @@ async def async_write_params(
         )
         if readback != new_block:
             raise FlashError("verify mismatch")
-        return {"ok": True, "backup": filename}
+        return {"ok": True, "backup": filename, "written": written}
 
     if device == 0 and coordinator is not None:
         coordinator.diag_paused = True
@@ -336,3 +378,82 @@ async def async_write_params(
         if coordinator is not None:
             coordinator.diag_paused = False
             await coordinator.async_request_refresh()
+
+
+# -- check / backup jobs ---------------------------------------------------------
+def check_params(
+    entry: ConfigEntry, device: int, changes: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate ``changes`` against the cached schema without touching the device."""
+    schema = _SCHEMA_CACHE.get((entry.entry_id, device))
+    if schema is None:
+        raise KeyError("read parameters first")
+    errors: dict[str, str] = {}
+    effective: dict[str, Any] = {}
+    for name, value in changes.items():
+        pdef = schema.param(name)
+        if pdef is None:
+            errors[name] = "unknown parameter"
+            continue
+        try:
+            effective[name] = _json_value(effective_value(pdef, value))
+        except ParamValueError as err:
+            errors[name] = str(err)
+    return {"valid": not errors, "errors": errors, "effective": effective}
+
+
+async def _backup_device(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    session: DiagSession,
+    device: int,
+    reason: str,
+) -> str:
+    block = await _read_device_block(hass, session.client(device), device)
+    if block.schema is None:
+        raise FlashError(
+            f"no bundled parameter description for layout {block.layout_hash:08x}"
+        )
+    _SCHEMA_CACHE[(entry.entry_id, device)] = block.schema
+    values, _, _ = _parse(block)
+    return await _save_backup(hass, entry, device, block, values, reason)
+
+
+async def async_backup_params(
+    hass: HomeAssistant, entry: ConfigEntry, device: int
+) -> dict[str, Any]:
+    """Read the parameter block and store it as manual backup (no write)."""
+
+    async def _job(session: DiagSession) -> dict[str, Any]:
+        name = await _backup_device(hass, entry, session, device, "manual")
+        return {"filename": name}
+
+    return await get_diag_manager(hass).run(
+        entry, _job, kind="params_backup", device=device
+    )
+
+
+async def async_backup_all(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    """Back up master and all known slaves in one session; continue on errors."""
+    manager = get_diag_manager(hass)
+    coordinator = entry.runtime_data
+    devices = [0, *sorted(coordinator.known_slaves)]
+
+    async def _job(session: DiagSession) -> dict[str, Any]:
+        results: dict[str, Any] = {}
+        for idx, device in enumerate(devices, 1):
+            manager.update_progress(
+                100 * (idx - 1) / len(devices), f"Device {idx}/{len(devices)}"
+            )
+            try:
+                name = await _backup_device(hass, entry, session, device, "manual")
+                results[str(device)] = {"ok": True, "filename": name}
+            except (DiagError, FlashError, ParamBlockError, TimeoutError) as err:
+                results[str(device)] = {
+                    "ok": False,
+                    "error": f"{type(err).__name__}: {err}",
+                }
+        manager.update_progress(100, f"Device {len(devices)}/{len(devices)}")
+        return {"results": results}
+
+    return await manager.run(entry, _job, kind="params_backup_all", device=0)

@@ -19,10 +19,13 @@ from .diag.dtc_names import dtc_active, dtc_status_flags, dtc_text
 from .diag.params import ParamBlockError, ParamValueError
 from .diag_manager import get_diag_manager
 from .param_jobs import (
+    async_backup_all,
+    async_backup_params,
     async_list_backups,
     async_read_params,
     async_restore_backup,
     async_write_params,
+    check_params,
 )
 
 DID_SUPPLY_VOLTAGE = 0x0014
@@ -265,6 +268,60 @@ async def ws_params_write(
 
 
 @websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/params_check",
+        **_DEVICE_COMMAND,
+        probatio.Required("changes"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_check(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Validate changes against the last read schema (no device access)."""
+    entry = _entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown or unloaded entry")
+        return
+    try:
+        result = check_params(entry, msg["device"], msg["changes"])
+    except KeyError:
+        connection.send_error(msg["id"], "not_found", "read parameters first")
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "fan_master/diag/params_backup", **_DEVICE_COMMAND}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_backup(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Store a manual parameter backup (read only)."""
+    await _param_call(
+        hass, connection, msg, lambda e: async_backup_params(hass, e, msg["device"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/params_backup_all",
+        probatio.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_backup_all(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Back up master and all slaves in one job."""
+    await _param_call(hass, connection, msg, lambda e: async_backup_all(hass, e))
+
+
+@websocket_api.websocket_command(
     {probatio.Required("type"): "fan_master/diag/params_backups", **_DEVICE_COMMAND}
 )
 @websocket_api.require_admin
@@ -330,6 +387,9 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_subscribe_jobs,
         ws_params_read,
         ws_params_write,
+        ws_params_check,
+        ws_params_backup,
+        ws_params_backup_all,
         ws_params_backups,
         ws_params_restore,
     ):

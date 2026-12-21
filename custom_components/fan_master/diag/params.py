@@ -137,6 +137,14 @@ class ParamDef:
         return raw
 
 
+def effective_value(param: ParamDef, value: Any) -> Any:
+    """Value the device will hold after writing ``value`` (encode/decode round trip).
+
+    Raises ParamValueError for invalid values, exactly like ``ParamDef.encode``.
+    """
+    return param.decode(param.encode(value))
+
+
 class ParamSchema:
     def __init__(self, cfg: dict[str, Any]) -> None:
         self.cfg = cfg
@@ -168,6 +176,9 @@ class ParamSchema:
         except (KeyError, TypeError) as err:
             raise ParamBlockError(f"invalid parameter config: {err!r}") from err
         return self
+
+    def param(self, name: str) -> ParamDef | None:
+        return self._by_name.get(name)
 
     @property
     def block_size(self) -> int:
