@@ -1,6 +1,6 @@
 # Implementierungsplan: Parametrieren & Flashen über Home Assistant
 
-Status: Entwurf – basiert auf Analyse von Master-/Slave-Firmware und HED-Diagnosetool (Stand 2026-12-21).
+Status: Phasen 1–4 umgesetzt und live verifiziert (Release 2.1.0, 2026-12-21). Offen: Phase 5.
 Keine Firmware-Änderung erforderlich.
 
 ## 1. Technische Grundlagen (Analyse-Ergebnis)
@@ -124,10 +124,10 @@ Automationen erhalten. Optional später zusätzlich Update-Entities, die auf die
 |---|---|---|
 | 1 | Transport + UDS + Lese-Aktion, live verifiziert (Master + Slaves per Funk) | ✔ 2.1.0b1 |
 | 2 | Firmware-Container + Parameterblock bauen/lesen, = Firmware-DefaultParam; live gelesen, CRC gültig | ✔ 2.1.0b3 |
-| 3a | Panel-Grundgerüst: Panel/Static/WS-API, `diag_manager` mit Jobs, Übersicht + Info + Fehlerspeicher | 2 Tage |
-| 3b | `flasher.py` PARAM-Download, Parameter-Editor im Panel, Backups/Restore; Live-Test an Slave 1 | 2–3 Tage |
-| 4 | APPL-Flash (unkomprimiert) + Firmware-Tab, Modbus-Pause, Recovery (Gerät im FBL) | 2–3 Tage |
-| 5 | LZSS, Sammel-Update, Feinschliff, Doku | 1–2 Tage |
+| 3a | Panel-Grundgerüst: Übersicht, Info, Fehlerspeicher | ✔ 2.1.0b4 |
+| 3b | Parameter schreiben, Editor, Backups, Layout-Migration; live an Slave 1 | ✔ 2.1.0b5–b7 |
+| 4 | Firmware-Upload, APPL- und FBL-Flash; live: Slave 1 und Master, je APPL sowie FBL+APPL | ✔ 2.1.0b8–b10 |
+| 5 | LZSS, Sammel-Update (APPL), optional Update-Entities, Feinschliff | offen |
 
 ## 5. Risiken & offene Punkte
 1. **Einzelner Diagnose-Socket:** PC-Tool und HA blockieren sich gegenseitig → HA öffnet die Verbindung nur für die Dauer eines Auftrags und schließt sie danach (Leerlauf-Timeout wenige Sekunden). First come, first serve: Ist der Port belegt (Verbindung abgewiesen), meldet HA „Diagnoseport belegt“ und versucht es nicht dauerhaft erneut. Innerhalb von HA serialisiert ein Lock alle Diagnoseaufträge.
