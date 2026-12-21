@@ -1,9 +1,7 @@
 """Services of the Fan Master integration."""
 
 import dataclasses
-import json
 import logging
-from pathlib import Path
 from typing import Any
 
 import probatio
@@ -27,7 +25,8 @@ from .diag import (
     UdsError,
     read_ecu_info,
 )
-from .diag.params import PARAM_ADDRESS, ParamBlockError, ParamSchema, read_param_block
+from .diag.params import PARAM_ADDRESS, ParamBlockError, read_param_block
+from .param_jobs import _load_schema
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +37,6 @@ ATTR_READ_DTCS = "read_dtcs"
 ATTR_DEVICE = "device"
 SERVICE_READ_PARAMETERS = "read_parameters"
 
-PARAMCFG_DIR = Path(__file__).parent / "paramcfg"
 LAYOUT_HASH_OFFSET = 4
 PARAM_HEADER_SIZE = 8
 
@@ -63,14 +61,6 @@ READ_PARAMS_SCHEMA = probatio.Schema(
         ),
     }
 )
-
-
-def _load_schema(device_id: int, layout_hash: int) -> ParamSchema | None:
-    """Load the bundled parameter config matching device id and layout hash."""
-    path = PARAMCFG_DIR / f"ecu{device_id}_{layout_hash:08x}.json"
-    if not path.is_file():
-        return None
-    return ParamSchema.from_config(json.loads(path.read_text(encoding="utf-8")))
 
 
 def _json_value(value: Any) -> Any:

@@ -1,0 +1,338 @@
+"""Parameter read / write / backup jobs for the Fan Master panel."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+from .diag import DiagError, DiagSession, UdsClient, read_ecu_info
+from .diag.flasher import FlashError, download_part, read_app_state
+from .diag.params import (
+    PARAM_ADDRESS,
+    ParamBlockError,
+    ParamDef,
+    ParamSchema,
+    read_param_block,
+)
+from .diag_manager import get_diag_manager
+
+_LOGGER = logging.getLogger(__name__)
+
+PARAMCFG_DIR = Path(__file__).parent / "paramcfg"
+LAYOUT_HASH_OFFSET = 4
+PARAM_HEADER_SIZE = 8
+BACKUP_DIR_NAME = ("fan_master", "backups")
+APPL_WAIT_TIMEOUT = 20.0
+
+_INT_RANGE = {
+    "uint8_t": (0, 0xFF),
+    "int8_t": (-0x80, 0x7F),
+    "uint16_t": (0, 0xFFFF),
+    "int16_t": (-0x8000, 0x7FFF),
+    "uint32_t": (0, 0xFFFFFFFF),
+    "int32_t": (-0x80000000, 0x7FFFFFFF),
+}
+
+
+def _load_schema(device_id: int, layout_hash: int) -> ParamSchema | None:
+    """Load the bundled parameter config matching device id and layout hash."""
+    path = PARAMCFG_DIR / f"ecu{device_id}_{layout_hash:08x}.json"
+    if not path.is_file():
+        return None
+    return ParamSchema.from_config(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _json_value(value: Any) -> Any:
+    return round(value, 6) if isinstance(value, float) else value
+
+
+def _schema_entry(p: ParamDef) -> dict[str, Any]:
+    name = p.name.removeprefix("Param.")
+    group, _, label = name.rpartition(".")
+    entry: dict[str, Any] = {
+        "name": p.name,
+        "group": group,
+        "label": label,
+        "unit": p.unit,
+        "doc": p.doc,
+        "scaling": p.scaling,
+        "default": _json_value(p.default),
+        "size": p.size,
+    }
+    if p.type == "bool":
+        entry["type"] = "bool"
+    elif (n := p.char_size) is not None:
+        entry["type"] = "string"
+        entry["maxlen"] = n - 1
+    else:
+        entry["type"] = "number"
+        lo, hi = _INT_RANGE.get(p.type, (None, None))
+        if p.scaling is not None and lo is not None and hi is not None:
+            lo, hi = lo * p.scaling, hi * p.scaling
+            lo += p.scaling_offset or 0
+            hi += p.scaling_offset or 0
+        entry["min"] = p.min if p.min is not None else lo
+        entry["max"] = p.max if p.max is not None else hi
+        if p.type == "float":
+            entry["step"] = 0.01
+        elif p.scaling is not None:
+            entry["step"] = p.scaling
+        else:
+            entry["step"] = 1
+    return entry
+
+
+class _DeviceBlock:
+    """Identification + raw parameter block of one device."""
+
+    def __init__(
+        self,
+        device_id: int,
+        appl_version: str | None,
+        layout_hash: int,
+        schema: ParamSchema | None,
+        raw: bytes,
+    ) -> None:
+        self.device_id = device_id
+        self.appl_version = appl_version
+        self.layout_hash = layout_hash
+        self.schema = schema
+        self.raw = raw
+
+
+async def _read_device_block(
+    hass: HomeAssistant, client: UdsClient, device: int
+) -> _DeviceBlock:
+    info = await read_ecu_info(client)
+    if info.device_id not in PARAM_ADDRESS:
+        raise FlashError(f"unknown device id {info.device_id}")
+    address = PARAM_ADDRESS[info.device_id]
+    header = await read_param_block(client, address, PARAM_HEADER_SIZE)
+    layout_hash = int.from_bytes(
+        header[LAYOUT_HASH_OFFSET : LAYOUT_HASH_OFFSET + 4], "little"
+    )
+    schema = await hass.async_add_executor_job(
+        _load_schema, info.device_id, layout_hash
+    )
+    raw = await read_param_block(client, address, schema.block_size if schema else 64)
+    return _DeviceBlock(info.device_id, info.appl_version, layout_hash, schema, raw)
+
+
+def _parse(block: _DeviceBlock) -> tuple[dict[str, Any], bool, str | None]:
+    assert block.schema is not None
+    try:
+        return block.schema.parse_block(block.raw), True, None
+    except ParamBlockError as err:
+        return block.schema.parse_block(block.raw, verify=False), False, str(err)
+
+
+async def async_read_params(
+    hass: HomeAssistant, entry: ConfigEntry, device: int
+) -> dict[str, Any]:
+    """Read the parameter block and return values + schema for the panel."""
+
+    async def _job(session: DiagSession) -> dict[str, Any]:
+        block = await _read_device_block(hass, session.client(device), device)
+        result: dict[str, Any] = {
+            "device": device,
+            "device_id": block.device_id,
+            "appl_version": block.appl_version,
+            "layout_hash": f"{block.layout_hash:08x}",
+        }
+        if block.schema is None:
+            raise FlashError(
+                f"no bundled parameter description for layout {block.layout_hash:08x}"
+            )
+        values, valid, err = _parse(block)
+        result["valid"] = valid
+        if err:
+            result["validation_error"] = err
+        result["values"] = {k: _json_value(v) for k, v in values.items()}
+        result["schema"] = [_schema_entry(p) for p in block.schema.parameters]
+        return result
+
+    return await get_diag_manager(hass).run(
+        entry, _job, kind="params_read", device=device
+    )
+
+
+# -- backups -------------------------------------------------------------------
+def _backup_dir(hass: HomeAssistant) -> Path:
+    return Path(hass.config.path(*BACKUP_DIR_NAME))
+
+
+def _prefix(entry: ConfigEntry, device: int) -> str:
+    return f"{entry.unique_id or entry.entry_id}_dev{device}_"
+
+
+def _write_backup(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _list_backups(directory: Path, prefix: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not directory.is_dir():
+        return out
+    for path in sorted(directory.glob(f"{prefix}*.json"), reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.append(
+            {
+                "filename": path.name,
+                "timestamp": data.get("timestamp"),
+                "appl_version": data.get("appl_version"),
+            }
+        )
+    return out
+
+
+async def async_list_backups(
+    hass: HomeAssistant, entry: ConfigEntry, device: int
+) -> list[dict[str, Any]]:
+    """List stored parameter backups of a device (newest first)."""
+    return await hass.async_add_executor_job(
+        _list_backups, _backup_dir(hass), _prefix(entry, device)
+    )
+
+
+def _load_backup(directory: Path, prefix: str, filename: str) -> dict[str, Any]:
+    if (
+        Path(filename).name != filename
+        or not filename.endswith(".json")
+        or not filename.startswith(prefix)
+    ):
+        raise FlashError("invalid backup filename")
+    path = directory / filename
+    if not path.is_file():
+        raise FlashError("backup not found")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise FlashError(f"cannot read backup: {err}") from err
+
+
+async def async_restore_backup(
+    hass: HomeAssistant, entry: ConfigEntry, device: int, filename: str
+) -> dict[str, Any]:
+    """Write all values of a backup back to the device."""
+    data = await hass.async_add_executor_job(
+        _load_backup, _backup_dir(hass), _prefix(entry, device), filename
+    )
+    values = data.get("values")
+    if not isinstance(values, dict):
+        raise FlashError("backup contains no values")
+    return await async_write_params(hass, entry, device, values)
+
+
+# -- write -----------------------------------------------------------------------
+async def _wait_for_application(session: DiagSession, device: int) -> UdsClient:
+    """Wait until the ECU runs the application again (reconnect for the master)."""
+    deadline = time.monotonic() + APPL_WAIT_TIMEOUT
+    client = session.client(device)
+    last: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            if not session.transport.connected:
+                if device != 0:
+                    raise FlashError("diagnostic connection lost")
+                client = await session.reconnect(attempts=3)
+            if await read_app_state(client) == 3:
+                return client
+        except FlashError:
+            raise
+        except (DiagError, TimeoutError) as err:
+            last = err
+            _LOGGER.debug("Waiting for application: %s", err)
+            if device == 0 and session.transport.connected:
+                try:
+                    client = await session.reconnect(attempts=3)
+                except DiagError as rerr:
+                    last = rerr
+        await asyncio.sleep(1.0)
+    raise FlashError(f"ECU did not return to application: {last}")
+
+
+async def async_write_params(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device: int,
+    changes: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge ``changes`` into the device parameters and download them."""
+    manager = get_diag_manager(hass)
+    coordinator = getattr(entry, "runtime_data", None)
+
+    async def _job(session: DiagSession) -> dict[str, Any]:
+        client = session.client(device)
+        manager.update_progress(0, "Read")
+        block = await _read_device_block(hass, client, device)
+        schema = block.schema
+        if schema is None:
+            raise FlashError(
+                f"no bundled parameter description for layout {block.layout_hash:08x}"
+            )
+        values, valid, _ = _parse(block)
+        if not valid:
+            _LOGGER.warning("Parameter block of device %s invalid, rewriting", device)
+        merged = {**values, **changes}
+        new_block = schema.build_block(merged)  # ParamValueError before any download
+
+        stamp = datetime.now()  # noqa: DTZ005
+        filename = f"{_prefix(entry, device)}{stamp:%Y%m%d_%H%M%S}.json"
+        payload = {
+            "timestamp": stamp.isoformat(timespec="seconds"),
+            "entry_id": entry.entry_id,
+            "device": device,
+            "device_id": block.device_id,
+            "appl_version": block.appl_version,
+            "layout_hash": f"{block.layout_hash:08x}",
+            "values": {k: _json_value(v) for k, v in values.items()},
+            "raw_hex": block.raw.hex(),
+        }
+        await hass.async_add_executor_job(
+            _write_backup, _backup_dir(hass) / filename, payload
+        )
+
+        def _progress(pct: float, msg: str) -> None:
+            manager.update_progress(pct, msg)
+
+        async def _reconnect() -> UdsClient:
+            return await session.reconnect()
+
+        await download_part(
+            client,
+            address=PARAM_ADDRESS[block.device_id],
+            data=new_block,
+            progress=_progress,
+            is_master=device == 0,
+            reconnect=_reconnect,
+        )
+
+        manager.update_progress(100, "Verify")
+        client = await _wait_for_application(session, device)
+        readback = await read_param_block(
+            client, PARAM_ADDRESS[block.device_id], len(new_block)
+        )
+        if readback != new_block:
+            raise FlashError("verify mismatch")
+        return {"ok": True, "backup": filename}
+
+    if device == 0 and coordinator is not None:
+        coordinator.diag_paused = True
+    try:
+        return await manager.run(entry, _job, kind="params_write", device=device)
+    finally:
+        if coordinator is not None:
+            coordinator.diag_paused = False
+            await coordinator.async_request_refresh()

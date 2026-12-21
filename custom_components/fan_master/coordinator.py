@@ -85,6 +85,7 @@ class FanMasterCoordinator(DataUpdateCoordinator[FanMasterData]):
         self._last_coding_mask: int | None = None
         self._cycle = 0
         self._failing_slaves: set[int] = set()
+        self.diag_paused = False
 
     @property
     def master_device_info(self) -> DeviceInfo:
@@ -119,6 +120,8 @@ class FanMasterCoordinator(DataUpdateCoordinator[FanMasterData]):
 
     async def _async_update_data(self) -> FanMasterData:
         """Read the master and every coded slave."""
+        if self.diag_paused:
+            raise UpdateFailed("diagnostic in progress")
         try:
             info = await self.client.async_read_master_info()
             status = await self.client.async_read_master_status()

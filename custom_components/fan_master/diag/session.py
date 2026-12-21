@@ -10,6 +10,8 @@ from typing import Self
 from .transport import (
     DEFAULT_PORT,
     DiagBusyError,
+    DiagConnectionError,
+    DiagError,
     DiagPortBusyError,
     DiagTransport,
 )
@@ -47,6 +49,25 @@ class DiagSession:
                 self.transport, subsystem_id, **kwargs
             )
         return self._clients[subsystem_id]
+
+    async def reconnect(
+        self, subsystem_id: int = 0, attempts: int = 10, delay: float = 1.0
+    ) -> UdsClient:
+        """Close the TCP link, wait and connect again (master reboot)."""
+        for client in self._clients.values():
+            await client.stop_tester_present()
+        await self.transport.close()
+        await asyncio.sleep(2.0)
+        last: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                await self.transport.connect(self.host, self.port, self.connect_timeout)
+                return self.client(subsystem_id)
+            except DiagError as err:
+                last = err
+                _LOGGER.debug("Reconnect attempt %d failed: %s", attempt + 1, err)
+                await asyncio.sleep(delay)
+        raise DiagConnectionError(f"reconnect failed: {last}")
 
     async def __aenter__(self) -> Self:
         lock = _LOCKS.setdefault((self.host, self.port), asyncio.Lock())

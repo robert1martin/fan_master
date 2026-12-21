@@ -16,7 +16,14 @@ from .const import DOMAIN
 from .coordinator import slave_name
 from .diag import DiagBusyError, DiagError, DiagSession, read_ecu_info
 from .diag.dtc_names import dtc_active, dtc_status_flags, dtc_text
+from .diag.params import ParamBlockError, ParamValueError
 from .diag_manager import get_diag_manager
+from .param_jobs import (
+    async_list_backups,
+    async_read_params,
+    async_restore_backup,
+    async_write_params,
+)
 
 DID_SUPPLY_VOLTAGE = 0x0014
 DID_RTC_BATTERY = 0x0050
@@ -202,6 +209,96 @@ async def ws_dtcs_clear(
         connection.send_result(msg["id"], {"cleared": True})
 
 
+async def _param_call(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    call: Callable[[ConfigEntry], Awaitable[Any]],
+) -> None:
+    entry = _entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown or unloaded entry")
+        return
+    try:
+        result = await call(entry)
+    except DiagBusyError as err:
+        connection.send_error(msg["id"], "busy", str(err))
+    except (DiagError, ParamValueError, ParamBlockError, TimeoutError) as err:
+        connection.send_error(msg["id"], "diag_failed", f"{type(err).__name__}: {err}")
+    else:
+        connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "fan_master/diag/params_read", **_DEVICE_COMMAND}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_read(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Read the parameter block with schema."""
+    await _param_call(
+        hass, connection, msg, lambda e: async_read_params(hass, e, msg["device"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/params_write",
+        **_DEVICE_COMMAND,
+        probatio.Required("changes"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_write(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Write changed parameters (long running)."""
+    await _param_call(
+        hass,
+        connection,
+        msg,
+        lambda e: async_write_params(hass, e, msg["device"], msg["changes"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "fan_master/diag/params_backups", **_DEVICE_COMMAND}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_backups(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """List parameter backups."""
+    await _param_call(
+        hass, connection, msg, lambda e: async_list_backups(hass, e, msg["device"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/params_restore",
+        **_DEVICE_COMMAND,
+        probatio.Required("filename"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_params_restore(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Restore a parameter backup."""
+    await _param_call(
+        hass,
+        connection,
+        msg,
+        lambda e: async_restore_backup(hass, e, msg["device"], msg["filename"]),
+    )
+
+
 @websocket_api.websocket_command(
     {probatio.Required("type"): "fan_master/diag/subscribe_jobs"}
 )
@@ -231,5 +328,9 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_dtcs,
         ws_dtcs_clear,
         ws_subscribe_jobs,
+        ws_params_read,
+        ws_params_write,
+        ws_params_backups,
+        ws_params_restore,
     ):
         websocket_api.async_register_command(hass, handler)
