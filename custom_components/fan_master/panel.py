@@ -74,6 +74,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             "version"
         ]
     )
+    hass.data[f"{DOMAIN}_version"] = version
     hass.http.register_view(FirmwareUploadView())
     await hass.http.async_register_static_paths(
         [StaticPathConfig(PANEL_URL, str(base / "frontend"), cache_headers=False)]

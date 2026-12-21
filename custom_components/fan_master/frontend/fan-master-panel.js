@@ -6,7 +6,7 @@ const TEXTS = {
     back: "Back", info: "Info", dtcs: "Fault memory", refresh: "Refresh", read: "Read",
     clear: "Clear fault memory", confirmClear: "Really clear the fault memory of this device?",
     code: "Code", text: "Description", status: "Status", active: "Active", yes: "yes", no: "no",
-    noEntries: "No Fan Master loaded.", noDtcs: "Fault memory is empty.", notRead: "Not read yet.",
+    noEntries: "No Fan Master loaded.", staleFrontend: "The panel ({panel}) is older than the installed integration ({backend}). Please reload the page (Ctrl+F5 / clear app cache).", noDtcs: "Fault memory is empty.", notRead: "Not read yet.",
     busy: "Diagnostic port busy (e.g. PC tool connected)", failed: "Diagnostic error",
     job: "Diagnostic job running", identifying: "Identifying...", cleared: "Fault memory cleared.",
     deviceId: "Device ID", appState: "Application state", fbl: "Bootloader version",
@@ -45,7 +45,7 @@ const TEXTS = {
     back: "Zur\u00fcck", info: "Info", dtcs: "Fehlerspeicher", refresh: "Aktualisieren", read: "Lesen",
     clear: "Fehlerspeicher l\u00f6schen", confirmClear: "Fehlerspeicher dieses Ger\u00e4ts wirklich l\u00f6schen?",
     code: "Code", text: "Beschreibung", status: "Status", active: "Aktiv", yes: "ja", no: "nein",
-    noEntries: "Kein Fan Master geladen.", noDtcs: "Fehlerspeicher ist leer.", notRead: "Noch nicht gelesen.",
+    noEntries: "Kein Fan Master geladen.", staleFrontend: "Das Panel ({panel}) ist älter als die installierte Integration ({backend}). Bitte die Seite neu laden (Strg+F5 bzw. App-Cache leeren).", noDtcs: "Fehlerspeicher ist leer.", notRead: "Noch nicht gelesen.",
     busy: "Diagnose-Port belegt (z. B. PC-Tool verbunden)", failed: "Diagnosefehler",
     job: "Diagnose l\u00e4uft", identifying: "Identifiziere...", cleared: "Fehlerspeicher gel\u00f6scht.",
     deviceId: "Ger\u00e4te-ID", appState: "Anwendungszustand", fbl: "Bootloader-Version",
@@ -81,6 +81,7 @@ const TEXTS = {
 };
 
 const INT_RANGE = { uint8_t: [0, 255], int8_t: [-128, 127], uint16_t: [0, 65535], int16_t: [-32768, 32767], uint32_t: [0, 4294967295], int32_t: [-2147483648, 2147483647] };
+const PANEL_VERSION = new URL(import.meta.url).searchParams.get("v");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const STYLE = `
@@ -172,7 +173,7 @@ class FanMasterPanel extends HTMLElement {
   }
 
   async _loadOverview() {
-    try { this._entries = await this._hass.callWS({ type: "fan_master/diag/overview" }); } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    try { const ov = await this._hass.callWS({ type: "fan_master/diag/overview" }); this._entries = ov.entries; this._backendVersion = ov.version; } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
     this._render();
   }
 
@@ -609,9 +610,11 @@ class FanMasterPanel extends HTMLElement {
     const jobBanner = job ? `<div class="alert info"><span class="spin"></span> ${esc(t.job)}: ${esc(job.kind)} (${job.device === 0 ? t.master : `${t.slave} ${job.device}`})${job.progress != null ? ` ${Math.round(job.progress)}%` : ""}${job.message ? ` - ${esc(t["prog_" + job.message] || job.message)}` : ""}</div>` : "";
     const notice = this._notice ? `<div class="alert ${this._notice.type}">${esc(this._notice.text)}</div>` : "";
     const body = this._view ? this._renderDetail() : this._renderOverview();
+    const stale = this._backendVersion && PANEL_VERSION && this._backendVersion !== PANEL_VERSION
+      ? `<div class="alert">${esc(t.staleFrontend.replace("{panel}", PANEL_VERSION).replace("{backend}", this._backendVersion))}</div>` : "";
     this.shadowRoot.innerHTML = `<style>${STYLE}</style>
       <div class="bar"><ha-menu-button></ha-menu-button><span class="grow">${esc(t.title)}</span></div>
-      <div class="content">${jobBanner}${notice}${body}</div>`;
+      <div class="content">${stale}${jobBanner}${notice}${body}</div>`;
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) { menu.hass = this._hass; menu.narrow = this._narrow; }
   }

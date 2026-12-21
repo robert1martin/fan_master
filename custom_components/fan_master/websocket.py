@@ -165,7 +165,10 @@ def ws_overview(
                 "slaves": slaves,
             }
         )
-    connection.send_result(msg["id"], result)
+    connection.send_result(
+        msg["id"],
+        {"version": hass.data.get(f"{DOMAIN}_version"), "entries": result},
+    )
 
 
 _DEVICE_COMMAND = {
