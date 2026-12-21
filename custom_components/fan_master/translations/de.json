@@ -116,6 +116,20 @@
     }
   },
   "services": {
+    "read_parameters": {
+      "name": "Parameter lesen",
+      "description": "Liest den gespeicherten Parameterblock des Fan Masters oder eines Lüfter-Controllers über die Diagnoseschnittstelle und zeigt alle Werte sowie die Abweichungen von den Standardwerten. Nur lesend – das Gerät wechselt kurz in die Development-Session, es wird nichts geschrieben.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Fan Master",
+          "description": "Der abzufragende Fan Master."
+        },
+        "device": {
+          "name": "Gerät",
+          "description": "0 = Fan Master, 1-30 = Lüfter-Controller-ID."
+        }
+      }
+    },
     "diagnostic_probe": {
       "name": "Diagnose-Abfrage",
       "description": "Liest Identifikationsdaten (Versionen, Geräte-ID, Seriennummer, Applikationsstatus) des Fan Masters und seiner Lüfter-Controller über die Diagnoseschnittstelle. Nur lesend – es wird nichts auf die Geräte geschrieben. Der Diagnose-Port wird nur während des Aufrufs belegt.",

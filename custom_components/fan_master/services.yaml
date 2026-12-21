@@ -15,3 +15,19 @@ diagnostic_probe:
       default: false
       selector:
         boolean:
+
+read_parameters:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: fan_master
+    device:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 30
+          mode: box

@@ -116,6 +116,20 @@
     }
   },
   "services": {
+    "read_parameters": {
+      "name": "Read parameters",
+      "description": "Reads the stored parameter block of the Fan Master or a fan controller via the diagnostic interface and shows all values and which differ from the defaults. Read only – the device briefly enters the development session, nothing is written.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Fan Master",
+          "description": "The Fan Master to query."
+        },
+        "device": {
+          "name": "Device",
+          "description": "0 = Fan Master, 1-30 = fan controller ID."
+        }
+      }
+    },
     "diagnostic_probe": {
       "name": "Diagnostic probe",
       "description": "Reads identification data (versions, device ID, serial number, application state) of the Fan Master and its fan controllers via the diagnostic interface. Read only – nothing is written to the devices. The diagnostic port is only occupied during the call.",

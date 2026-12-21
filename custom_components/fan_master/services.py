@@ -1,7 +1,9 @@
 """Services of the Fan Master integration."""
 
 import dataclasses
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import probatio
@@ -25,6 +27,7 @@ from .diag import (
     UdsError,
     read_ecu_info,
 )
+from .diag.params import PARAM_ADDRESS, ParamBlockError, ParamSchema, read_param_block
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +35,11 @@ SERVICE_DIAGNOSTIC_PROBE = "diagnostic_probe"
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_SLAVES = "slaves"
 ATTR_READ_DTCS = "read_dtcs"
+ATTR_DEVICE = "device"
+SERVICE_READ_PARAMETERS = "read_parameters"
+
+PARAMCFG_DIR = Path(__file__).parent / "paramcfg"
+LAYOUT_HASH_OFFSET = 4
 
 # Master only: supply and RTC battery voltage (raw u16 big endian)
 MASTER_EXTRA_DIDS = {"supply_voltage_raw": 0x0014, "rtc_battery_raw": 0x0050}
@@ -45,6 +53,27 @@ PROBE_SCHEMA = probatio.Schema(
         probatio.Optional(ATTR_READ_DTCS, default=False): probatio.Coerce(bool),
     }
 )
+
+READ_PARAMS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+        probatio.Optional(ATTR_DEVICE, default=0): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=0, max=30)
+        ),
+    }
+)
+
+
+def _load_schema(device_id: int, layout_hash: int) -> ParamSchema | None:
+    """Load the bundled parameter config matching device id and layout hash."""
+    path = PARAMCFG_DIR / f"ecu{device_id}_{layout_hash:08x}.json"
+    if not path.is_file():
+        return None
+    return ParamSchema.from_config(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _json_value(value: Any) -> Any:
+    return round(value, 6) if isinstance(value, float) else value
 
 
 def _info_dict(info: Any) -> dict[str, Any]:
@@ -124,6 +153,84 @@ async def _async_diagnostic_probe(call: ServiceCall) -> ServiceResponse:
     return response
 
 
+def _get_entry(hass: HomeAssistant, entry_id: str) -> Any:
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None or entry.domain != DOMAIN:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="invalid_config_entry"
+        )
+    return entry
+
+
+async def _async_read_parameters(call: ServiceCall) -> ServiceResponse:
+    """Read the stored parameter block of the master (device 0) or a slave."""
+    hass = call.hass
+    entry = _get_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    subsystem_id: int = call.data[ATTR_DEVICE]
+    host = entry.data[CONF_HOST]
+    port = entry.options.get(CONF_DIAG_PORT, DEFAULT_DIAG_PORT)
+    try:
+        async with DiagSession(host, port) as session:
+            client = session.client(subsystem_id)
+            info = await read_ecu_info(client)
+            if info.device_id not in PARAM_ADDRESS:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="diag_failed",
+                    translation_placeholders={
+                        "error": f"unknown device id {info.device_id}"
+                    },
+                )
+            raw = await read_param_block(client, PARAM_ADDRESS[info.device_id], 0x800)
+    except DiagBusyError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="diag_port_busy"
+        ) from err
+    except DiagError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="diag_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
+    layout_hash = int.from_bytes(
+        raw[LAYOUT_HASH_OFFSET : LAYOUT_HASH_OFFSET + 4], "little"
+    )
+    response: dict[str, Any] = {
+        "device": subsystem_id,
+        "device_id": info.device_id,
+        "appl_version": info.appl_version,
+        "layout_hash": f"{layout_hash:08x}",
+        "header_raw": raw[:8].hex(" "),
+    }
+    schema = await hass.async_add_executor_job(
+        _load_schema, info.device_id, layout_hash
+    )
+    if schema is None:
+        response["error"] = "no bundled parameter description for this layout hash"
+        response["raw_head"] = raw[:64].hex(" ")
+        return response
+    try:
+        values = schema.parse_block(raw)
+        response["valid"] = True
+    except ParamBlockError as err:
+        response["valid"] = False
+        response["validation_error"] = str(err)
+        values = schema.parse_block(raw, verify=False)
+    defaults = schema.defaults()
+    response["parameters"] = {k: _json_value(v) for k, v in values.items()}
+    response["changed_from_default"] = sorted(
+        k
+        for k, v in values.items()
+        if not (
+            abs(v - defaults[k]) < 1e-3
+            if isinstance(v, float) and isinstance(defaults[k], (int, float))
+            else v == defaults[k]
+        )
+    )
+    return response
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the integration services."""
@@ -132,5 +239,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_DIAGNOSTIC_PROBE,
         _async_diagnostic_probe,
         schema=PROBE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_READ_PARAMETERS,
+        _async_read_parameters,
+        schema=READ_PARAMS_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
