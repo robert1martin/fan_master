@@ -44,6 +44,9 @@ _INT_RANGE = {
 }
 
 
+_HEADER_FIELDS = {"MagicNumber": 2, "CompatibilityIndex": 2, "LayoutHash": 4}
+
+
 class ParamValueError(ValueError):
     """Invalid parameter value / unknown parameter."""
 
@@ -175,7 +178,37 @@ class ParamSchema:
             _ = self.block_config["CrcValue"]["offset"]
         except (KeyError, TypeError) as err:
             raise ParamBlockError(f"invalid parameter config: {err!r}") from err
+        self._validate_layout()
         return self
+
+    def _validate_layout(self) -> None:
+        """Reject configs whose layout could write outside a parameter's bytes.
+
+        Every parameter must have the byte size of its type, lie completely
+        between the header and the CRC and must not overlap any other field.
+        """
+        bc = self.block_config
+        crc_off = bc["CrcValue"]["offset"]
+        header_end = max(bc[k]["offset"] + bc[k]["size"] for k in _HEADER_FIELDS)
+        for key, size in _HEADER_FIELDS.items():
+            if bc[key]["size"] != size:
+                raise ParamBlockError(f"{key}: size {bc[key]['size']} != {size}")
+        if bc["CrcValue"].get("size", 4) != 4:
+            raise ParamBlockError("CrcValue: size must be 4")
+        end = header_end
+        for p in self.parameters:  # sorted by offset
+            expected = p.char_size or struct.calcsize("<" + _FMT.get(p.type, "x"))
+            if p.type not in _FMT and p.char_size is None:
+                raise ParamBlockError(f"{p.name}: unsupported type {p.type}")
+            if p.size != expected:
+                raise ParamBlockError(
+                    f"{p.name}: size {p.size} does not match type {p.type}"
+                )
+            if p.offset < end:
+                raise ParamBlockError(f"{p.name}: overlaps previous field @{p.offset}")
+            end = p.offset + p.size
+            if end > crc_off:
+                raise ParamBlockError(f"{p.name}: ends at {end} beyond CRC @{crc_off}")
 
     def param(self, name: str) -> ParamDef | None:
         return self._by_name.get(name)

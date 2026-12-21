@@ -247,3 +247,89 @@ def test_read_param_block_restores_session_on_error():
     with pytest.raises(ValueError):
         asyncio.run(read_param_block(c, 0, 10))
     assert c.log[-1] == ("session", 0x01)
+
+
+BUNDLED = sorted(
+    (Path(__file__).parents[1] / "custom_components/fan_master/paramcfg").glob("*.json")
+)
+
+
+def _extreme_values(p):
+    """Values at the limits of a parameter (min, max, odd patterns)."""
+    if p.type == "bool":
+        return [True, False]
+    if p.char_size is not None:
+        return ["", "x" * (p.char_size - 1)]
+    lo, hi = p.min, p.max
+    if lo is None or hi is None:
+        rng = {
+            "uint8_t": (0, 0xFF),
+            "int8_t": (-0x80, 0x7F),
+            "uint16_t": (0, 0xFFFF),
+            "int16_t": (-0x8000, 0x7FFF),
+            "uint32_t": (0, 0xFFFFFFFF),
+            "int32_t": (-0x80000000, 0x7FFFFFFF),
+            "float": (-1e6, 1e6),
+        }[p.type]
+        f = p.scaling or 1
+        lo = rng[0] * f if lo is None else lo
+        hi = rng[1] * f if hi is None else hi
+    return [lo, hi]
+
+
+@pytest.mark.parametrize("cfg_file", BUNDLED, ids=lambda f: f.name)
+def test_each_parameter_only_touches_its_own_bytes(cfg_file):
+    """Writing any parameter (at its limits) changes only its own byte range.
+
+    Guards against size/offset errors that would overwrite neighbours, e.g. a
+    4-byte value written into a 2-byte slot.
+    """
+    schema = ParamSchema.from_config(json.loads(cfg_file.read_text("utf-8")))
+    base = schema.build_block(schema.defaults())
+    crc_off = schema.block_config["CrcValue"]["offset"]
+    for p in schema.parameters:
+        for value in _extreme_values(p):
+            block = schema.build_block({p.name: value})
+            assert len(block) == len(base) == schema.block_size
+            diff = [i for i in range(crc_off) if block[i] != base[i]]
+            assert all(p.offset <= i < p.offset + p.size for i in diff), (
+                p.name,
+                value,
+                diff,
+            )
+            # round trip through the block yields a value at the same limit
+            back = schema.parse_block(block)[p.name]
+            if isinstance(value, float | int) and not isinstance(value, bool):
+                assert abs(back - value) <= (p.scaling or abs(value) * 1e-6 + 1e-6)
+            else:
+                assert back == value
+
+
+@pytest.mark.parametrize("cfg_file", BUNDLED, ids=lambda f: f.name)
+def test_bundled_layout_is_consistent(cfg_file):
+    """Bundled configs: sizes match types, no overlaps, all inside the block."""
+    cfg = json.loads(cfg_file.read_text("utf-8"))
+    schema = ParamSchema.from_config(cfg)  # runs _validate_layout
+    assert schema.block_size == cfg["blockConfig"]["CrcValue"]["offset"] + 4
+
+
+def test_layout_validation_rejects_bad_configs():
+    cfg = json.loads(BUNDLED[0].read_text("utf-8"))
+    p0 = min(cfg["parameters"], key=lambda p: p["Offset"])
+    bad_size = json.loads(json.dumps(cfg))
+    next(p for p in bad_size["parameters"] if p["FullName"] == p0["FullName"])[
+        "Size"
+    ] += 2
+    with pytest.raises(ParamBlockError):
+        ParamSchema.from_config(bad_size)
+    overlap = json.loads(json.dumps(cfg))
+    ps = sorted(overlap["parameters"], key=lambda p: p["Offset"])
+    ps[1]["Offset"] = ps[0]["Offset"]
+    with pytest.raises(ParamBlockError):
+        ParamSchema.from_config(overlap)
+    beyond = json.loads(json.dumps(cfg))
+    max(beyond["parameters"], key=lambda p: p["Offset"])["Offset"] = beyond[
+        "blockConfig"
+    ]["CrcValue"]["offset"]
+    with pytest.raises(ParamBlockError):
+        ParamSchema.from_config(beyond)
