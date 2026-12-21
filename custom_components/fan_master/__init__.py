@@ -16,7 +16,10 @@ from .coordinator import (
     slave_identifier,
     slave_name,
 )
+from .diag_manager import DiagManager
+from .panel import async_register_panel
 from .services import async_setup_services
+from .websocket import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +38,9 @@ PLATFORMS: list[Platform] = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the integration (services are registered once per HA instance)."""
     async_setup_services(hass)
+    hass.data[f"{DOMAIN}_diag"] = DiagManager(hass)
+    async_register_websocket(hass)
+    await async_register_panel(hass)
     return True
 
 

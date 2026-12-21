@@ -1,0 +1,251 @@
+/* Fan Master diagnostics panel - plain custom element, no build step, no dependencies. */
+const TEXTS = {
+  en: {
+    title: "Fan Master Diagnostics", identifyAll: "Identify all devices", master: "Master",
+    slave: "Slave", online: "Connected", offline: "Offline", dtc: "DTC present", noDtc: "No DTC",
+    back: "Back", info: "Info", dtcs: "Fault memory", refresh: "Refresh", read: "Read",
+    clear: "Clear fault memory", confirmClear: "Really clear the fault memory of this device?",
+    code: "Code", text: "Description", status: "Status", active: "Active", yes: "yes", no: "no",
+    noEntries: "No Fan Master loaded.", noDtcs: "Fault memory is empty.", notRead: "Not read yet.",
+    busy: "Diagnostic port busy (e.g. PC tool connected)", failed: "Diagnostic error",
+    job: "Diagnostic job running", identifying: "Identifying...", cleared: "Fault memory cleared.",
+    deviceId: "Device ID", appState: "Application state", fbl: "Bootloader version",
+    appl: "Application version", build: "Build date", hw: "Hardware version", serial: "Serial number",
+    supply: "Supply voltage", rtc: "RTC battery", fw: "Firmware", host: "Host",
+    dataset: "Dataset plausible", unknown: "unknown",
+  },
+  de: {
+    title: "Fan Master Diagnose", identifyAll: "Alle Ger\u00e4te identifizieren", master: "Master",
+    slave: "Slave", online: "Verbunden", offline: "Offline", dtc: "Fehler vorhanden", noDtc: "Kein Fehler",
+    back: "Zur\u00fcck", info: "Info", dtcs: "Fehlerspeicher", refresh: "Aktualisieren", read: "Lesen",
+    clear: "Fehlerspeicher l\u00f6schen", confirmClear: "Fehlerspeicher dieses Ger\u00e4ts wirklich l\u00f6schen?",
+    code: "Code", text: "Beschreibung", status: "Status", active: "Aktiv", yes: "ja", no: "nein",
+    noEntries: "Kein Fan Master geladen.", noDtcs: "Fehlerspeicher ist leer.", notRead: "Noch nicht gelesen.",
+    busy: "Diagnose-Port belegt (z. B. PC-Tool verbunden)", failed: "Diagnosefehler",
+    job: "Diagnose l\u00e4uft", identifying: "Identifiziere...", cleared: "Fehlerspeicher gel\u00f6scht.",
+    deviceId: "Ger\u00e4te-ID", appState: "Anwendungszustand", fbl: "Bootloader-Version",
+    appl: "Applikationsversion", build: "Build-Datum", hw: "Hardware-Version", serial: "Seriennummer",
+    supply: "Versorgungsspannung", rtc: "RTC-Batterie", fw: "Firmware", host: "Host",
+    dataset: "Datensatz plausibel", unknown: "unbekannt",
+  },
+};
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const STYLE = `
+:host { display: block; background: var(--primary-background-color); color: var(--primary-text-color); min-height: 100vh; font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
+.bar { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff); font-size: 20px; position: sticky; top: 0; z-index: 2; }
+.bar .grow { flex: 1; }
+.content { padding: 16px; max-width: 1200px; margin: 0 auto; }
+.card { background: var(--card-background-color, #fff); border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color); padding: 16px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 8px; font-size: 18px; font-weight: 500; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.dev { cursor: pointer; margin: 0; padding: 12px; transition: box-shadow .15s; }
+.dev:hover { box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.dev b { display: block; margin-bottom: 4px; }
+.sec { color: var(--secondary-text-color); font-size: 13px; }
+.ok { color: var(--success-color, #43a047); } .err { color: var(--error-color, #db4437); }
+.btn { background: var(--primary-color); color: var(--text-primary-color, #fff); border: 0; border-radius: 18px; padding: 8px 18px; font: inherit; cursor: pointer; margin: 4px 8px 4px 0; }
+.btn.flat { background: transparent; color: var(--primary-color); border: 1px solid var(--divider-color); }
+.btn.danger { background: var(--error-color, #db4437); }
+.btn:disabled { opacity: .5; cursor: default; }
+.alert { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; border-left: 4px solid var(--error-color, #db4437); background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent); }
+.alert.info { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.alert.success { border-color: var(--success-color, #43a047); background: color-mix(in srgb, var(--success-color, #43a047) 12%, transparent); }
+table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
+th { color: var(--secondary-text-color); font-weight: 500; } td.k { color: var(--secondary-text-color); width: 40%; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--divider-color); margin-bottom: 12px; }
+.tab { padding: 10px 16px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--secondary-text-color); }
+.tab.on { color: var(--primary-color); border-color: var(--primary-color); }
+.spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--divider-color); border-top-color: var(--primary-color); border-radius: 50%; animation: s 1s linear infinite; vertical-align: middle; }
+@keyframes s { to { transform: rotate(360deg); } }
+`;
+
+class FanMasterPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null; this._narrow = false;
+    this._entries = []; this._job = null; this._unsub = null;
+    this._view = null;       // null = overview, else {entry_id, device}
+    this._tab = "info";
+    this._busy = new Set();  // "entry:device" keys currently loading
+    this._errors = {};       // key -> message
+    this._dtcs = {};         // key -> list
+    this._notice = null;
+    this._started = false;
+    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._started) { this._started = true; this._start(); }
+  }
+  set narrow(v) { this._narrow = v; this._render(); }
+  set panel(_v) {}
+  get _t() { return TEXTS[(this._hass?.language || "en").startsWith("de") ? "de" : "en"]; }
+
+  disconnectedCallback() { if (this._unsub) { this._unsub(); this._unsub = null; } this._started = false; }
+
+  async _start() {
+    await this._loadOverview();
+    try {
+      this._unsub = await this._hass.connection.subscribeMessage((ev) => { this._job = ev.job; this._render(); }, { type: "fan_master/diag/subscribe_jobs" });
+    } catch (err) { console.warn("fan_master: job subscription failed", err); }
+  }
+
+  async _loadOverview() {
+    try { this._entries = await this._hass.callWS({ type: "fan_master/diag/overview" }); } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    this._render();
+  }
+
+  _errText(err) {
+    if (err?.code === "busy") return this._t.busy;
+    return `${this._t.failed}: ${err?.message || err?.code || err}`;
+  }
+
+  _key(entryId, device) { return `${entryId}:${device}`; }
+
+  async _call(type, entryId, device) {
+    const key = this._key(entryId, device);
+    this._busy.add(key); delete this._errors[key]; this._render();
+    try { return await this._hass.callWS({ type, entry_id: entryId, device }); }
+    catch (err) { this._errors[key] = this._errText(err); return null; }
+    finally { this._busy.delete(key); this._render(); }
+  }
+
+  async _identify(entryId, device) {
+    const info = await this._call("fan_master/diag/identify", entryId, device);
+    if (!info) return;
+    const entry = this._entries.find((e) => e.entry_id === entryId);
+    if (!entry) return;
+    const ident = { info, timestamp: Date.now() / 1000 };
+    if (device === 0) entry.master.identification = ident;
+    else { const s = entry.slaves.find((x) => x.id === device); if (s) s.identification = ident; }
+    this._render();
+  }
+
+  async _identifyAll(entryId) {
+    const entry = this._entries.find((e) => e.entry_id === entryId);
+    if (!entry) return;
+    for (const device of [0, ...entry.slaves.map((s) => s.id)]) await this._identify(entryId, device);
+  }
+
+  async _readDtcs(entryId, device) {
+    const list = await this._call("fan_master/diag/dtcs", entryId, device);
+    if (list) this._dtcs[this._key(entryId, device)] = list;
+    this._render();
+  }
+
+  async _clearDtcs(entryId, device) {
+    if (!confirm(this._t.confirmClear)) return;
+    if (await this._call("fan_master/diag/dtcs_clear", entryId, device)) {
+      this._notice = { type: "success", text: this._t.cleared };
+      await this._readDtcs(entryId, device);
+      this._loadOverview();
+    }
+  }
+
+  _onClick(e) {
+    const el = e.target.closest("[data-act]");
+    if (!el || el.disabled) return;
+    const { act, entry, device } = el.dataset;
+    const dev = device === undefined ? undefined : Number(device);
+    this._notice = null;
+    if (act === "open") { this._view = { entry_id: entry, device: dev }; this._tab = "info"; this._render(); }
+    else if (act === "back") { this._view = null; this._loadOverview(); }
+    else if (act === "tab") { this._tab = el.dataset.tab; this._render(); }
+    else if (act === "identify") this._identify(entry, dev);
+    else if (act === "identify_all") this._identifyAll(entry);
+    else if (act === "read_dtcs") this._readDtcs(entry, dev);
+    else if (act === "clear_dtcs") this._clearDtcs(entry, dev);
+  }
+
+  _render() {
+    if (!this._hass) return;
+    const t = this._t;
+    const job = this._job;
+    const jobBanner = job ? `<div class="alert info"><span class="spin"></span> ${esc(t.job)}: ${esc(job.kind)} (${job.device === 0 ? t.master : `${t.slave} ${job.device}`})${job.progress != null ? ` ${Math.round(job.progress)}%` : ""}${job.message ? ` - ${esc(job.message)}` : ""}</div>` : "";
+    const notice = this._notice ? `<div class="alert ${this._notice.type}">${esc(this._notice.text)}</div>` : "";
+    const body = this._view ? this._renderDetail() : this._renderOverview();
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style>
+      <div class="bar"><ha-menu-button></ha-menu-button><span class="grow">${esc(t.title)}</span></div>
+      <div class="content">${jobBanner}${notice}${body}</div>`;
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    if (menu) { menu.hass = this._hass; menu.narrow = this._narrow; }
+  }
+
+  _spin(key) { return this._busy.has(key) ? ' <span class="spin"></span>' : ""; }
+
+  _renderOverview() {
+    const t = this._t;
+    if (!this._entries.length) return `<div class="card">${esc(t.noEntries)}</div>`;
+    return this._entries.map((e) => {
+      const m = e.master;
+      const mkey = this._key(e.entry_id, 0);
+      const anyBusy = [...this._busy].some((k) => k.startsWith(e.entry_id + ":"));
+      const card = (device, name, sub, ok, dtc, extra, ident) => {
+        const key = this._key(e.entry_id, device);
+        return `<div class="card dev" data-act="open" data-entry="${esc(e.entry_id)}" data-device="${device}">
+          <b>${esc(name)}${this._spin(key)}</b><div class="sec">${esc(sub)}</div>
+          <div class="${ok ? "ok" : "err"}">${ok ? t.online : t.offline}</div>
+          <div class="${dtc ? "err" : "ok"}">${dtc ? t.dtc : t.noDtc}</div>
+          ${extra ? `<div class="sec">${esc(extra)}</div>` : ""}
+          ${ident ? `<div class="sec">${esc(t.appl)}: ${esc(ident.info.appl_version)}</div>` : ""}
+          ${this._errors[key] ? `<div class="err sec">${esc(this._errors[key])}</div>` : ""}</div>`;
+      };
+      const slaves = e.slaves.map((s) => card(s.id, s.name, `${t.slave} ${s.id}` + (s.sw_version ? ` \u2022 ${s.sw_version}` : ""), !s.comm_timeout, s.dtc, s.rssi != null ? `RSSI ${s.rssi}` : "", s.identification)).join("");
+      return `<div class="card"><h2>Fan Master ${esc(e.title)}</h2>
+        <div class="sec">${esc(t.host)}: ${esc(e.host)} \u2022 ${esc(t.fw)}: ${esc(m.appl_version)} (FBL ${esc(m.fbl_version)}) \u2022 ${esc(t.dataset)}: ${m.dataset_plausible ? t.yes : t.no}</div>
+        <button class="btn" data-act="identify_all" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job ? "disabled" : ""}>${esc(t.identifyAll)}</button>
+        <div class="grid" style="margin-top:12px">${card(0, t.master, m.appl_version || "", true, m.dtc, "", m.identification)}${slaves}</div>
+        ${this._errors[mkey] ? "" : ""}</div>`;
+    }).join("");
+  }
+
+  _renderDetail() {
+    const t = this._t;
+    const { entry_id: eid, device } = this._view;
+    const entry = this._entries.find((e) => e.entry_id === eid);
+    if (!entry) return `<button class="btn flat" data-act="back">${esc(t.back)}</button>`;
+    const slave = entry.slaves.find((s) => s.id === device);
+    const name = device === 0 ? t.master : slave?.name || `${t.slave} ${device}`;
+    const key = this._key(eid, device);
+    const disabled = this._busy.has(key) || this._job ? "disabled" : "";
+    const err = this._errors[key] ? `<div class="alert">${esc(this._errors[key])}</div>` : "";
+    const tabs = ["info", "dtcs"].map((id) => `<div class="tab ${this._tab === id ? "on" : ""}" data-act="tab" data-tab="${id}">${esc(t[id])}</div>`).join("");
+    const content = this._tab === "info" ? this._renderInfo(entry, device, key, disabled) : this._renderDtcs(eid, device, key, disabled);
+    return `<button class="btn flat" data-act="back">\u2190 ${esc(t.back)}</button>
+      <div class="card"><h2>${esc(name)} <span class="sec">(${esc(entry.title)})</span>${this._spin(key)}</h2>
+      <div class="tabs">${tabs}</div>${err}${content}</div>`;
+  }
+
+  _renderInfo(entry, device, key, disabled) {
+    const t = this._t;
+    const ident = device === 0 ? entry.master.identification : entry.slaves.find((s) => s.id === device)?.identification;
+    const btn = `<button class="btn" data-act="identify" data-entry="${esc(entry.entry_id)}" data-device="${device}" ${disabled}>${esc(t.refresh)}</button>`;
+    if (!ident) return `<p class="sec">${esc(t.notRead)}</p>${btn}`;
+    const i = ident.info;
+    const mv = (v) => (v == null ? t.unknown : `${(v / 1000).toFixed(2)} V`);
+    const rows = [[t.deviceId, i.device_id], [t.appState, i.app_state_name ?? i.app_state], [t.fbl, i.fbl_version], [t.appl, i.appl_version],
+      [t.build, i.appl_build ? new Date(i.appl_build).toLocaleString(this._hass.language) : null], [t.hw, i.hw_version], [t.serial, i.serial]];
+    if (device === 0) rows.push([t.supply, mv(i.supply_voltage_mv)], [t.rtc, mv(i.rtc_battery_mv)]);
+    const table = rows.filter((r) => r[1] != null && r[1] !== "").map((r) => `<tr><td class="k">${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join("");
+    return `<table>${table}</table><p class="sec">${new Date(ident.timestamp * 1000).toLocaleString(this._hass.language)}</p>${btn}`;
+  }
+
+  _renderDtcs(eid, device, key, disabled) {
+    const t = this._t;
+    const list = this._dtcs[key];
+    const data = `data-entry="${esc(eid)}" data-device="${device}"`;
+    let body = `<p class="sec">${esc(t.notRead)}</p>`;
+    if (list) {
+      body = list.length ? `<table><tr><th>${t.code}</th><th>${t.text}</th><th>${t.status}</th><th>${t.active}</th></tr>${list.map((d) =>
+        `<tr title="${esc(d.flags.join(", "))}"><td>0x${esc(d.code)}</td><td>${esc(d.text)}</td><td>0x${esc(d.status)}</td><td class="${d.active ? "err" : ""}">${d.active ? t.yes : t.no}</td></tr>`).join("")}</table>` : `<p class="ok">${esc(t.noDtcs)}</p>`;
+    }
+    return `${body}<button class="btn" data-act="read_dtcs" ${data} ${disabled}>${esc(t.read)}</button>
+      <button class="btn danger" data-act="clear_dtcs" ${data} ${disabled}>${esc(t.clear)}</button>`;
+  }
+}
+
+if (!customElements.get("fan-master-panel")) customElements.define("fan-master-panel", FanMasterPanel);
