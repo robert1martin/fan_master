@@ -172,3 +172,16 @@ def test_serial_number_length_depends_on_device():
     slave = asyncio.run(read_ecu_info(Stub(b"\x00\x01\x2c\x3a")))
     assert master.serial == 1
     assert slave.serial == 0x00012C3A
+
+
+def test_firmware_list_is_filtered_per_ecu(tmp_path):
+    """Master slot must never see fan controller firmware and vice versa."""
+    from diag.fwstore import list_store
+
+    for name in (
+        "ecu11_appl0.9.0_fbl10.3.0_202612072219.hedz",
+        "ecu9_appl0.74.0_fbl10.3.0_202612121629.hedz",
+    ):
+        (tmp_path / name).write_bytes(b"x")
+    assert [f["ecu_id"] for f in list_store(tmp_path, 11)] == [11]
+    assert [f["ecu_id"] for f in list_store(tmp_path, 9)] == [9]

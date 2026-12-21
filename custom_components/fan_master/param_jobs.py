@@ -14,6 +14,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from .const import expected_ecu_id
 from .diag import DiagError, DiagSession, UdsClient, read_ecu_info
 from .diag.flasher import FlashError, download_part, read_app_state
 from .diag.params import (
@@ -218,6 +219,11 @@ async def _read_device_block(
     info = await read_ecu_info(client)
     if info.device_id not in PARAM_ADDRESS:
         raise FlashError(f"unknown device id {info.device_id}")
+    if info.device_id != expected_ecu_id(device):
+        raise FlashError(
+            f"device {device} reports ECU id {info.device_id}, "
+            f"expected {expected_ecu_id(device)}"
+        )
     address = PARAM_ADDRESS[info.device_id]
     header = await read_param_block(client, address, PARAM_HEADER_SIZE)
     layout_hash = int.from_bytes(

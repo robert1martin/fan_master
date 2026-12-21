@@ -35,3 +35,13 @@ OPERATING_MODE_AUTO = OPERATING_MODES.index("auto")
 
 # Order matches the register value (0..3)
 ACTIVE_MODES = ["off", "boost", "heating", "cooling"]
+
+# Diagnostic ECU id (DID 0x0021 / .heded ECUId) per device slot:
+# device 0 is always the master, 1..30 are always fan controllers.
+ECU_ID_MASTER = 11
+ECU_ID_SLAVE = 9
+
+
+def expected_ecu_id(device: int) -> int:
+    """Return the ECU id a device slot must report."""
+    return ECU_ID_MASTER if device == 0 else ECU_ID_SLAVE

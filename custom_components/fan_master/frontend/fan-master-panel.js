@@ -504,7 +504,7 @@ class FanMasterPanel extends HTMLElement {
   }
   async _fwLoad(eid, device) {
     const key = this._key(eid, device); const ident = this._ident(eid, device);
-    try { this._fw[key] = await this._hass.callWS({ type: "fan_master/diag/firmware_list", ...(ident?.info?.device_id != null ? { device_id: ident.info.device_id } : {}) }); }
+    try { this._fw[key] = await this._hass.callWS({ type: "fan_master/diag/firmware_list", device: Number(device) }); }
     catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
     const sel = this._fwSel[key];
     if (sel && !(this._fw[key] || []).some((f) => f.filename === sel.filename)) delete this._fwSel[key];

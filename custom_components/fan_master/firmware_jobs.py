@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from .const import expected_ecu_id
 from .diag import DiagSession, UdsClient, read_ecu_info
 from .diag.flasher import (
     ADDR_APPL,
@@ -67,9 +68,9 @@ async def async_import_firmware(
 
 
 async def async_list_firmware(
-    hass: HomeAssistant, device_id: int | None = None
+    hass: HomeAssistant, device_id: int
 ) -> list[dict[str, Any]]:
-    """Stored firmware files (newest build first), optionally of one ECU id."""
+    """Stored firmware files (newest build first) of exactly one ECU id."""
     return await hass.async_add_executor_job(list_store, _store(hass), device_id)
 
 
@@ -117,6 +118,13 @@ async def async_flash(
     manager = get_diag_manager(hass)
     coordinator = getattr(entry, "runtime_data", None)
     fw: FirmwareFile = await _load(hass, filename)
+    # Hard check before any device access: device 0 is the master, 1..30 are
+    # fan controllers - never send a firmware of the other ECU type.
+    if fw.ecu_id != expected_ecu_id(device):
+        raise FirmwareFileError(
+            f"firmware is for ECU {fw.ecu_id} ({fw.ecu_name}), "
+            f"device {device} requires ECU {expected_ecu_id(device)}"
+        )
     appl = fw.appl
     if appl is None:
         raise FirmwareFileError("firmware contains no APPL part")

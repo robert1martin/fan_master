@@ -12,7 +12,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DOMAIN
+from .const import DOMAIN, expected_ecu_id
 from .coordinator import slave_name
 from .diag import DiagBusyError, DiagError, DiagSession, read_ecu_info
 from .diag.dtc_names import dtc_active, dtc_status_flags, dtc_text
@@ -371,8 +371,8 @@ async def ws_params_restore(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "fan_master/diag/firmware_list",
-        probatio.Optional("device_id"): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=0)
+        probatio.Required("device"): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=0, max=30)
         ),
     }
 )
@@ -381,9 +381,10 @@ async def ws_params_restore(
 async def ws_firmware_list(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """List stored firmware files."""
+    """List stored firmware files compatible with the device slot only."""
     connection.send_result(
-        msg["id"], await async_list_firmware(hass, msg.get("device_id"))
+        msg["id"],
+        await async_list_firmware(hass, expected_ecu_id(msg["device"])),
     )
 
 
