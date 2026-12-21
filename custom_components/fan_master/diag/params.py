@@ -8,7 +8,7 @@ CRC over everything before the CRC field.
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .uds import UdsClient
@@ -293,3 +293,135 @@ async def read_param_block(
         except Exception:  # noqa: BLE001, S110 - best effort restore
             pass
     return bytes(out)
+
+
+# -- layout migration ------------------------------------------------------------
+@dataclass
+class MigrationReport:
+    """Result of carrying parameter values over into another layout."""
+
+    values: dict[str, Any] = field(default_factory=dict)
+    taken: list[str] = field(default_factory=list)
+    renamed: list[tuple[str, str]] = field(default_factory=list)
+    new_defaults: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
+    reset_invalid: list[tuple[str, Any, str]] = field(default_factory=list)
+    default_changed: list[tuple[str, Any, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-friendly representation (values are not included)."""
+
+        def _j(v: Any) -> Any:
+            return round(v, 6) if isinstance(v, float) else v
+
+        return {
+            "taken": list(self.taken),
+            "renamed": [[a, b] for a, b in self.renamed],
+            "new_defaults": list(self.new_defaults),
+            "dropped": list(self.dropped),
+            "reset_invalid": [[n, _j(v), r] for n, v, r in self.reset_invalid],
+            "default_changed": [[n, _j(a), _j(b)] for n, a, b in self.default_changed],
+        }
+
+
+def _strip_group(name: str) -> str:
+    """``Param.APPL.NTP.X`` -> ``Param.NTP.X`` (drop the first segment after Param)."""
+    parts = name.split(".")
+    if len(parts) > 2 and parts[0] == "Param":
+        return ".".join([parts[0], *parts[2:]])
+    return name
+
+
+def _last_segment(name: str) -> str:
+    return name.rsplit(".", 1)[-1]
+
+
+def _same_kind(a: ParamDef, b: ParamDef) -> bool:
+    return (
+        a.type == b.type
+        and a.unit == b.unit
+        and a.scaling == b.scaling
+        and a.scaling_offset == b.scaling_offset
+    )
+
+
+def _match_unique(
+    old_rest: dict[str, ParamDef],
+    new_rest: dict[str, ParamDef],
+    key: Any,
+    pairs: list[tuple[ParamDef, ParamDef]],
+) -> None:
+    """Pair old/new params whose ``key`` is unique on both sides (in place)."""
+    old_groups: dict[Any, list[ParamDef]] = {}
+    new_groups: dict[Any, list[ParamDef]] = {}
+    for p in old_rest.values():
+        old_groups.setdefault(key(p), []).append(p)
+    for p in new_rest.values():
+        new_groups.setdefault(key(p), []).append(p)
+    for k, olds in old_groups.items():
+        news = new_groups.get(k)
+        if news and len(olds) == 1 and len(news) == 1:
+            pairs.append((olds[0], news[0]))
+            del old_rest[olds[0].name]
+            del new_rest[news[0].name]
+
+
+def _check_value(new: ParamDef, value: Any) -> Any:
+    """Validated value for ``new`` (ParamValueError if not representable)."""
+    if new.char_size is not None:
+        if not isinstance(value, str):
+            raise ParamValueError(f"{new.name}: expected string, got {value!r}")
+    elif new.type == "bool":
+        if not isinstance(value, bool):
+            raise ParamValueError(f"{new.name}: expected bool, got {value!r}")
+    elif isinstance(value, str):
+        raise ParamValueError(f"{new.name}: expected number, got {value!r}")
+    return effective_value(new, value)
+
+
+def migrate_values(
+    old: ParamSchema, old_values: dict[str, Any], new: ParamSchema
+) -> MigrationReport:
+    """Carry ``old_values`` (layout ``old``) over into layout ``new``.
+
+    Matching: identical name, then same name without the first group segment,
+    then same last segment with identical type/unit/scaling (each only when
+    unambiguous); everything else gets the default of the new layout.
+    """
+    report = MigrationReport()
+    old_rest = {p.name: p for p in old.parameters}
+    new_rest = {p.name: p for p in new.parameters}
+    pairs: list[tuple[ParamDef, ParamDef]] = []
+
+    for name in [n for n in new_rest if n in old_rest]:
+        pairs.append((old_rest.pop(name), new_rest.pop(name)))
+    _match_unique(old_rest, new_rest, lambda p: _strip_group(p.name), pairs)
+    _match_unique(
+        old_rest,
+        new_rest,
+        lambda p: (_last_segment(p.name), p.type, p.unit, p.scaling, p.scaling_offset),
+        pairs,
+    )
+
+    by_new = {n.name: (o, n) for o, n in pairs}
+    for p in new.parameters:
+        if p.name not in by_new:
+            report.values[p.name] = p.default
+            report.new_defaults.append(p.name)
+            continue
+        o, n = by_new[p.name]
+        value = old_values.get(o.name, o.default)
+        try:
+            report.values[n.name] = _check_value(n, value)
+        except ParamValueError as err:
+            report.values[n.name] = n.default
+            report.reset_invalid.append((n.name, value, str(err)))
+            continue
+        if o.name == n.name:
+            report.taken.append(n.name)
+        else:
+            report.renamed.append((o.name, n.name))
+        if o.default != n.default:
+            report.default_changed.append((n.name, o.default, n.default))
+    report.dropped = list(old_rest)
+    return report

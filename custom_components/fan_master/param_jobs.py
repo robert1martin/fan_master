@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,13 @@ from .diag import DiagError, DiagSession, UdsClient, read_ecu_info
 from .diag.flasher import FlashError, download_part, read_app_state
 from .diag.params import (
     PARAM_ADDRESS,
+    MigrationReport,
     ParamBlockError,
     ParamDef,
     ParamSchema,
     ParamValueError,
     effective_value,
+    migrate_values,
     read_param_block,
 )
 from .diag_manager import get_diag_manager
@@ -29,6 +32,10 @@ from .diag_manager import get_diag_manager
 _LOGGER = logging.getLogger(__name__)
 
 PARAMCFG_DIR = Path(__file__).parent / "paramcfg"
+USER_PARAMCFG_NAME = ("fan_master", "paramcfg")
+INDEX_NAME = "index.json"
+DTC_DATASET_UNPLAUSIBLE = 0x000004
+DTC_TEST_FAILED = 0x01
 LAYOUT_HASH_OFFSET = 4
 PARAM_HEADER_SIZE = 8
 BACKUP_DIR_NAME = ("fan_master", "backups")
@@ -48,12 +55,100 @@ _INT_RANGE = {
 _SCHEMA_CACHE: dict[tuple[str, int], ParamSchema] = {}
 
 
-def _load_schema(device_id: int, layout_hash: int) -> ParamSchema | None:
-    """Load the bundled parameter config matching device id and layout hash."""
-    path = PARAMCFG_DIR / f"ecu{device_id}_{layout_hash:08x}.json"
-    if not path.is_file():
+def _user_dir(hass: HomeAssistant) -> Path:
+    return Path(hass.config.path(*USER_PARAMCFG_NAME))
+
+
+_INDEX_CACHE: dict[tuple[Any, ...], dict[str, dict[str, str]]] = {}
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
         return None
-    return ParamSchema.from_config(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _read_index(path: Path) -> dict[str, dict[str, str]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    versions = data.get("versions") if isinstance(data, dict) else None
+    if not isinstance(versions, dict):
+        return {}
+    return {
+        str(dev): {str(v): str(h).lower() for v, h in vers.items()}
+        for dev, vers in versions.items()
+        if isinstance(vers, dict)
+    }
+
+
+def _load_index(user_dir: Path | None = None) -> dict[str, dict[str, str]]:
+    """Bundled index merged with the user index (user entries win); cached by mtime."""
+    bundled = PARAMCFG_DIR / INDEX_NAME
+    user = user_dir / INDEX_NAME if user_dir else None
+    key = (_mtime(bundled), str(user), _mtime(user) if user else None)
+    if (cached := _INDEX_CACHE.get(key)) is not None:
+        return cached
+    merged = _read_index(bundled)
+    if user is not None:
+        for dev, vers in _read_index(user).items():
+            merged.setdefault(dev, {}).update(vers)
+    _INDEX_CACHE.clear()
+    _INDEX_CACHE[key] = merged
+    return merged
+
+
+def _load_schema(
+    device_id: int, layout_hash: int, user_dir: Path | None = None
+) -> ParamSchema | None:
+    """Load the parameter config for device id and layout hash (user dir first)."""
+    name = f"ecu{device_id}_{layout_hash:08x}.json"
+    for directory in (user_dir, PARAMCFG_DIR):
+        if directory is None:
+            continue
+        path = directory / name
+        if path.is_file():
+            return ParamSchema.from_config(json.loads(path.read_text(encoding="utf-8")))
+    return None
+
+
+async def target_layout(
+    hass: HomeAssistant, device_id: int, appl_version: str | None
+) -> str | None:
+    """Layout hash (8 hex digits) the installed software expects, if known."""
+    if not appl_version:
+        return None
+    index = await hass.async_add_executor_job(_load_index, _user_dir(hass))
+    return index.get(str(device_id), {}).get(appl_version)
+
+
+def _register_param_config(
+    user_dir: Path, device_id: int, appl_version: str, cfg: dict[str, Any]
+) -> str:
+    schema = ParamSchema.from_config(cfg)
+    layout = schema.block_config["LayoutHash"]["value"]
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / f"ecu{device_id}_{layout:08x}.json").write_text(
+        json.dumps(cfg), encoding="utf-8"
+    )
+    index_path = user_dir / INDEX_NAME
+    index = _read_index(index_path)
+    index.setdefault(str(device_id), {})[appl_version] = f"{layout:08x}"
+    index_path.write_text(
+        json.dumps({"versions": index}, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    return f"{layout:08x}"
+
+
+async def register_param_config(
+    hass: HomeAssistant, device_id: int, appl_version: str, cfg: dict[str, Any]
+) -> str:
+    """Store a parameter config in the user dir and map ``appl_version`` to it."""
+    return await hass.async_add_executor_job(
+        _register_param_config, _user_dir(hass), device_id, appl_version, cfg
+    )
 
 
 def _json_value(value: Any) -> Any:
@@ -129,7 +224,7 @@ async def _read_device_block(
         header[LAYOUT_HASH_OFFSET : LAYOUT_HASH_OFFSET + 4], "little"
     )
     schema = await hass.async_add_executor_job(
-        _load_schema, info.device_id, layout_hash
+        _load_schema, info.device_id, layout_hash, _user_dir(hass)
     )
     raw = await read_param_block(client, address, schema.block_size if schema else 64)
     return _DeviceBlock(info.device_id, info.appl_version, layout_hash, schema, raw)
@@ -143,6 +238,76 @@ def _parse(block: _DeviceBlock) -> tuple[dict[str, Any], bool, str | None]:
         return block.schema.parse_block(block.raw, verify=False), False, str(err)
 
 
+@dataclass
+class _Plan:
+    """Stored vs. target layout of a device and the values in the target layout."""
+
+    stored_hash: str
+    target_hash: str | None
+    schema: ParamSchema | None  # editor schema: target if known, else stored
+    target_schema: ParamSchema | None
+    values: dict[str, Any] | None
+    valid: bool
+    error: str | None
+    report: MigrationReport | None
+    stored_unreadable: bool
+
+    @property
+    def layout_match(self) -> bool:
+        return self.target_hash is not None and self.target_hash == self.stored_hash
+
+
+async def _plan(hass: HomeAssistant, block: _DeviceBlock) -> _Plan:
+    stored_hash = f"{block.layout_hash:08x}"
+    target_hash = await target_layout(hass, block.device_id, block.appl_version)
+    target_schema: ParamSchema | None = None
+    if target_hash is not None:
+        try:
+            target_schema = await hass.async_add_executor_job(
+                _load_schema, block.device_id, int(target_hash, 16), _user_dir(hass)
+            )
+        except ValueError:
+            target_schema = None
+        if target_schema is None:
+            _LOGGER.warning(
+                "Layout %s of device %s is not available", target_hash, block.device_id
+            )
+            target_hash = None
+    stored_values: dict[str, Any] | None = None
+    valid, err = True, None
+    if block.schema is not None:
+        stored_values, valid, err = _parse(block)
+    else:
+        valid, err = False, "unknown stored layout"
+    report: MigrationReport | None = None
+    unreadable = False
+    schema = block.schema
+    values = stored_values
+    if target_schema is not None:
+        schema = target_schema
+        if target_hash != stored_hash:
+            if block.schema is not None and stored_values is not None:
+                report = migrate_values(block.schema, stored_values, target_schema)
+            else:
+                unreadable = True
+                report = MigrationReport(
+                    values=target_schema.defaults(),
+                    new_defaults=[p.name for p in target_schema.parameters],
+                )
+            values = report.values
+    return _Plan(
+        stored_hash,
+        target_hash,
+        schema,
+        target_schema,
+        values,
+        valid,
+        err,
+        report,
+        unreadable,
+    )
+
+
 async def async_read_params(
     hass: HomeAssistant, entry: ConfigEntry, device: int
 ) -> dict[str, Any]:
@@ -150,23 +315,34 @@ async def async_read_params(
 
     async def _job(session: DiagSession) -> dict[str, Any]:
         block = await _read_device_block(hass, session.client(device), device)
+        plan = await _plan(hass, block)
         result: dict[str, Any] = {
             "device": device,
             "device_id": block.device_id,
             "appl_version": block.appl_version,
-            "layout_hash": f"{block.layout_hash:08x}",
+            "layout_hash": plan.stored_hash,
+            "stored_layout": plan.stored_hash,
+            "target_layout": plan.target_hash,
+            "layout_match": plan.layout_match,
+            "writable": plan.target_schema is not None,
         }
-        if block.schema is None:
+        if plan.target_schema is None:
+            result["write_blocked_reason"] = "unknown_software"
+        if plan.schema is None or plan.values is None:
             raise FlashError(
-                f"no bundled parameter description for layout {block.layout_hash:08x}"
+                f"no parameter description for layout {plan.stored_hash} "
+                f"(software {block.appl_version})"
             )
-        values, valid, err = _parse(block)
-        _SCHEMA_CACHE[(entry.entry_id, device)] = block.schema
-        result["valid"] = valid
-        if err:
-            result["validation_error"] = err
-        result["values"] = {k: _json_value(v) for k, v in values.items()}
-        result["schema"] = [_schema_entry(p) for p in block.schema.parameters]
+        _SCHEMA_CACHE[(entry.entry_id, device)] = plan.schema
+        result["valid"] = plan.valid
+        if plan.error and block.schema is not None:
+            result["validation_error"] = plan.error
+        if plan.report is not None:
+            result["migration"] = plan.report.to_dict()
+            if plan.stored_unreadable:
+                result["stored_unreadable"] = True
+        result["values"] = {k: _json_value(v) for k, v in plan.values.items()}
+        result["schema"] = [_schema_entry(p) for p in plan.schema.parameters]
         return result
 
     return await get_diag_manager(hass).run(
@@ -195,6 +371,7 @@ def _backup_payload(
     values: dict[str, Any],
     stamp: datetime,
     reason: str,
+    target_hash: str | None = None,
 ) -> dict[str, Any]:
     return {
         "timestamp": stamp.isoformat(timespec="seconds"),
@@ -203,6 +380,8 @@ def _backup_payload(
         "device_id": block.device_id,
         "appl_version": block.appl_version,
         "layout_hash": f"{block.layout_hash:08x}",
+        "stored_layout": f"{block.layout_hash:08x}",
+        "target_layout": target_hash,
         "reason": reason,
         "values": {k: _json_value(v) for k, v in values.items()},
         "raw_hex": block.raw.hex(),
@@ -216,10 +395,11 @@ async def _save_backup(
     block: _DeviceBlock,
     values: dict[str, Any],
     reason: str,
+    target_hash: str | None = None,
 ) -> str:
     stamp = datetime.now()  # noqa: DTZ005
     filename = f"{_prefix(entry, device)}{stamp:%Y%m%d_%H%M%S}.json"
-    payload = _backup_payload(entry, device, block, values, stamp, reason)
+    payload = _backup_payload(entry, device, block, values, stamp, reason, target_hash)
     await hass.async_add_executor_job(
         _write_backup, _backup_dir(hass) / filename, payload
     )
@@ -274,14 +454,17 @@ def _load_backup(directory: Path, prefix: str, filename: str) -> dict[str, Any]:
 async def async_restore_backup(
     hass: HomeAssistant, entry: ConfigEntry, device: int, filename: str
 ) -> dict[str, Any]:
-    """Write all values of a backup back to the device."""
+    """Write all values of a backup back to the device (migrated if needed)."""
     data = await hass.async_add_executor_job(
         _load_backup, _backup_dir(hass), _prefix(entry, device), filename
     )
     values = data.get("values")
     if not isinstance(values, dict):
         raise FlashError("backup contains no values")
-    return await async_write_params(hass, entry, device, values)
+    source = data.get("stored_layout") or data.get("layout_hash")
+    return await async_write_params(
+        hass, entry, device, values, source_layout=str(source) if source else None
+    )
 
 
 # -- write -----------------------------------------------------------------------
@@ -317,8 +500,15 @@ async def async_write_params(
     entry: ConfigEntry,
     device: int,
     changes: dict[str, Any],
+    *,
+    source_layout: str | None = None,
 ) -> dict[str, Any]:
-    """Merge ``changes`` into the device parameters and download them."""
+    """Merge ``changes`` into the device parameters and download them.
+
+    The block is always built with the layout the installed software expects.
+    ``source_layout`` is the layout ``changes`` are expressed in (restore of a
+    backup); they are migrated to the target layout first when it differs.
+    """
     manager = get_diag_manager(hass)
     coordinator = getattr(entry, "runtime_data", None)
 
@@ -326,24 +516,37 @@ async def async_write_params(
         client = session.client(device)
         manager.update_progress(0, "Read")
         block = await _read_device_block(hass, client, device)
-        schema = block.schema
-        if schema is None:
-            raise FlashError(
-                f"no bundled parameter description for layout {block.layout_hash:08x}"
+        plan = await _plan(hass, block)
+        schema = plan.target_schema
+        if schema is None or plan.target_hash is None:
+            raise ParamValueError(
+                f"Software {block.appl_version} unknown - upload firmware file"
             )
         _SCHEMA_CACHE[(entry.entry_id, device)] = schema
-        values, valid, _ = _parse(block)
-        if not valid:
+        if not plan.valid and block.schema is not None:
             _LOGGER.warning("Parameter block of device %s invalid, rewriting", device)
-        merged = {**values, **changes}
+        base = dict(plan.values or schema.defaults())
+        migration = plan.report
+        eff_changes = dict(changes)
+        restore_report: MigrationReport | None = None
+        if source_layout and source_layout.lower() != plan.target_hash:
+            src = await hass.async_add_executor_job(
+                _load_schema, block.device_id, int(source_layout, 16), _user_dir(hass)
+            )
+            if src is None:
+                raise FlashError(f"unknown backup layout {source_layout}")
+            restore_report = migrate_values(src, changes, schema)
+            eff_changes = restore_report.values
+        merged = {**base, **eff_changes}
         new_block = schema.build_block(merged)  # ParamValueError before any download
         written: dict[str, Any] = {}
-        for name, value in changes.items():
+        for name, value in eff_changes.items():
             if (pdef := schema.param(name)) is not None:
                 written[name] = _json_value(effective_value(pdef, value))
 
+        stored_values = _parse(block)[0] if block.schema is not None else {}
         filename = await _save_backup(
-            hass, entry, device, block, values, "before_write"
+            hass, entry, device, block, stored_values, "before_write", plan.target_hash
         )
 
         def _progress(pct: float, msg: str) -> None:
@@ -368,16 +571,52 @@ async def async_write_params(
         )
         if readback != new_block:
             raise FlashError("verify mismatch")
-        return {"ok": True, "backup": filename, "written": written}
+        warnings: list[str] = []
+        try:
+            dtcs = await client.read_dtcs()
+        except (DiagError, TimeoutError) as err:
+            _LOGGER.warning("Cannot read DTCs after parameter write: %s", err)
+            warnings.append("dtc_read_failed")
+        else:
+            if any(
+                code & 0xFFFFFF == DTC_DATASET_UNPLAUSIBLE and status & DTC_TEST_FAILED
+                for code, status in dtcs
+            ):
+                raise FlashError(
+                    "device rejected parameter block (dataset unplausible)"
+                )
+        result: dict[str, Any] = {
+            "ok": True,
+            "accepted": True,
+            "backup": filename,
+            "written": written,
+            "target_layout": plan.target_hash,
+            "stored_layout": plan.stored_hash,
+            "warnings": warnings,
+        }
+        if migration is not None:
+            result["migration"] = migration.to_dict()
+        if restore_report is not None:
+            result["restore_migration"] = restore_report.to_dict()
+        return result
 
     if device == 0 and coordinator is not None:
         coordinator.diag_paused = True
     try:
-        return await manager.run(entry, _job, kind="params_write", device=device)
+        result = await manager.run(entry, _job, kind="params_write", device=device)
     finally:
         if coordinator is not None:
             coordinator.diag_paused = False
             await coordinator.async_request_refresh()
+    if device == 0 and coordinator is not None:
+        data = getattr(coordinator, "data", None)
+        if data is not None:
+            plausible = bool(data.master.dataset_plausible)
+            result["master_dataset_plausible"] = plausible
+            if not plausible:
+                result["accepted"] = False
+                result["warnings"].append("master_dataset_not_plausible")
+    return result
 
 
 # -- check / backup jobs ---------------------------------------------------------
@@ -414,9 +653,9 @@ async def _backup_device(
         raise FlashError(
             f"no bundled parameter description for layout {block.layout_hash:08x}"
         )
-    _SCHEMA_CACHE[(entry.entry_id, device)] = block.schema
+    target = await target_layout(hass, block.device_id, block.appl_version)
     values, _, _ = _parse(block)
-    return await _save_backup(hass, entry, device, block, values, reason)
+    return await _save_backup(hass, entry, device, block, values, reason, target)
 
 
 async def async_backup_params(

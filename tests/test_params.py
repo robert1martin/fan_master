@@ -250,7 +250,9 @@ def test_read_param_block_restores_session_on_error():
 
 
 BUNDLED = sorted(
-    (Path(__file__).parents[1] / "custom_components/fan_master/paramcfg").glob("*.json")
+    (Path(__file__).parents[1] / "custom_components/fan_master/paramcfg").glob(
+        "ecu*.json"
+    )
 )
 
 

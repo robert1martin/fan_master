@@ -16,11 +16,18 @@ const TEXTS = {
     params: "Parameters", valid: "valid", invalid: "invalid", search: "Search...", onlyDiff: "Only changed (\u2260 default)",
     discard: "Reset (discard changes)", allDefault: "All to default", write: "Write", pending: "pending changes",
     confirmWrite: "Write these parameters?", writeWarn: "The device will be put into the bootloader and restarted. For the master, Modbus is interrupted for about 20 s. A backup is saved automatically before writing.",
-    writeOk: "Parameters written and verified.", defaultLbl: "Default", showBackups: "Show backups", restore: "Restore",
+    writeOk: "Parameters written, verified and accepted by the device.", writeNotAccepted: "Parameters were written, but the device does not report a plausible dataset - please check the fault memory.", defaultLbl: "Default", showBackups: "Show backups", restore: "Restore",
     confirmRestore: "Restore this backup? The device will be restarted.", noBackups: "No backups.", backups: "Backups", validErr: "Validation",
     badNum: "Invalid number", outOfRange: "Value out of range", strTooLong: "Too long (max {n} bytes)", storedAs: "will be stored as",
     typed: "entered", invalidN: "invalid", checkFailed: "Validation failed", backupCreate: "Create backup", backupDone: "Backup saved:",
     backupAll: "Back up all devices", backupAllRes: "Backup", okN: "ok", failedN: "failed", reason: "Reason", reasonManual: "manual", reasonBefore: "before write",
+    layoutStored: "Layout stored", layoutExpected: "Software expects", layoutMigration: "Layout migration",
+    unknownSw: "Unknown software version {v} \u2013 parameters can only be written after the matching firmware file (.heded) has been uploaded.",
+    migAlert: "Parameter layout differs (software update). Values were carried over into the new layout \u2013 please review and write.",
+    migUnreadable: "The stored layout is unknown; the defaults of the new layout are shown.",
+    migReport: "Migration report", migRenamed: "Renamed", migNew: "New (default)", migDropped: "Dropped", migReset: "Reset (invalid)", migDefChg: "Changed defaults (note)", migTaken: "taken over unchanged",
+    confirmMig: "Layout migration is active: the whole parameter block is rewritten in the new layout.", unknownLayout: "unknown",
+
   },
   de: {
     title: "Fan Master Diagnose", identifyAll: "Alle Ger\u00e4te identifizieren", master: "Master",
@@ -38,11 +45,18 @@ const TEXTS = {
     params: "Parameter", valid: "g\u00fcltig", invalid: "ung\u00fcltig", search: "Suchen...", onlyDiff: "Nur ge\u00e4nderte (\u2260 Standard)",
     discard: "Zur\u00fccksetzen (\u00c4nderungen verwerfen)", allDefault: "Alle auf Standard", write: "Schreiben", pending: "\u00c4nderungen offen",
     confirmWrite: "Diese Parameter schreiben?", writeWarn: "Das Ger\u00e4t wird daf\u00fcr in den Bootloader versetzt und neu gestartet. Beim Master ist Modbus daf\u00fcr ca. 20 s unterbrochen. Vor dem Schreiben wird automatisch ein Backup gespeichert.",
-    writeOk: "Parameter geschrieben und verifiziert.", defaultLbl: "Standard", showBackups: "Backups anzeigen", restore: "Wiederherstellen",
+    writeOk: "Parameter geschrieben, verifiziert und vom Gerät übernommen.", writeNotAccepted: "Parameter wurden geschrieben, aber das Gerät meldet keinen plausiblen Datensatz – bitte Fehlerspeicher prüfen.", defaultLbl: "Standard", showBackups: "Backups anzeigen", restore: "Wiederherstellen",
     confirmRestore: "Dieses Backup wiederherstellen? Das Ger\u00e4t wird neu gestartet.", noBackups: "Keine Backups.", backups: "Backups", validErr: "Pr\u00fcfung",
     badNum: "Ung\u00fcltige Zahl", outOfRange: "Wert au\u00dferhalb", strTooLong: "Zu lang (max. {n} Bytes)", storedAs: "wird gespeichert als",
     typed: "eingegeben", invalidN: "ung\u00fcltig", checkFailed: "Pr\u00fcfung fehlgeschlagen", backupCreate: "Backup erstellen", backupDone: "Backup gespeichert:",
     backupAll: "Alle Ger\u00e4te sichern", backupAllRes: "Backup", okN: "ok", failedN: "fehlgeschlagen", reason: "Grund", reasonManual: "manuell", reasonBefore: "vor Schreiben",
+    layoutStored: "Layout gespeichert", layoutExpected: "Software erwartet", layoutMigration: "Layout-Migration",
+    unknownSw: "Unbekannte Software-Version {v} \u2013 Parameter k\u00f6nnen erst geschrieben werden, wenn die passende Firmware-Datei (.heded) hochgeladen wurde.",
+    migAlert: "Parameter-Layout weicht ab (Software-Update). Werte wurden ins neue Layout \u00fcbernommen \u2013 bitte pr\u00fcfen und schreiben.",
+    migUnreadable: "Das gespeicherte Layout ist unbekannt; die Standardwerte des neuen Layouts werden angezeigt.",
+    migReport: "Migrationsbericht", migRenamed: "Umbenannt", migNew: "Neu (Default)", migDropped: "Entfallen", migReset: "Zur\u00fcckgesetzt (Grund)", migDefChg: "Ge\u00e4nderte Defaults (Hinweis)", migTaken: "unver\u00e4ndert \u00fcbernommen",
+    confirmMig: "Layout-Migration aktiv: Der gesamte Parameterblock wird im neuen Layout neu geschrieben.", unknownLayout: "unbekannt",
+
   },
 };
 
@@ -294,11 +308,14 @@ class FanMasterPanel extends HTMLElement {
     }
     this._updatePending(key);
   }
-  _pendingText(n, m) { const t = this._t; return `${n} ${t.pending}${m ? `, ${m} ${t.invalidN}` : ""}`; }
+  _pMig(key) { return !!this._params[key]?.data?.migration; }
+  _pCount(key) { return this._pChanges(key).length + (this._pMig(key) ? 1 : 0); }
+  _pWritable(key) { return this._params[key]?.data?.writable !== false; }
+  _pendingText(n, m, mig) { const t = this._t; return `${n} ${t.pending}${mig ? ` (${t.layoutMigration})` : ""}${m ? `, ${m} ${t.invalidN}` : ""}`; }
   _updatePending(key) {
-    const n = this._pChanges(key).length, m = this._pInvalid(key).length;
-    const el = this.shadowRoot.querySelector("#pending"); if (el) { el.textContent = this._pendingText(n, m); el.classList.toggle("err", m > 0); }
-    const w = this.shadowRoot.querySelector('[data-act="p_write"]'); if (w) w.disabled = !n || m > 0 || !!this._job;
+    const n = this._pCount(key), m = this._pInvalid(key).length;
+    const el = this.shadowRoot.querySelector("#pending"); if (el) { el.textContent = this._pendingText(n, m, this._pMig(key)); el.classList.toggle("err", m > 0); }
+    const w = this.shadowRoot.querySelector('[data-act="p_write"]'); if (w) w.disabled = !n || m > 0 || !!this._job || !this._pWritable(key);
   }
   _refreshParamList() {
     const { entry_id: eid, device } = this._view; const key = this._key(eid, device);
@@ -319,7 +336,8 @@ class FanMasterPanel extends HTMLElement {
   async _paramWrite(eid, device) {
     const key = this._key(eid, device); const t = this._t;
     if (this._pInvalid(key).length) return;
-    const ch = this._pChanges(key); if (!ch.length) return;
+    if (!this._pWritable(key)) return;
+    const ch = this._pChanges(key); const mig = this._pMig(key); if (!ch.length && !mig) return;
     const changes = Object.fromEntries(ch.map((c) => [c.p.name, c.cur]));
     let chk;
     try { chk = await this._hass.callWS({ type: "fan_master/diag/params_check", entry_id: eid, device, changes }); }
@@ -332,7 +350,7 @@ class FanMasterPanel extends HTMLElement {
       const eff = chk.effective?.[c.p.name] ?? c.cur;
       return `${c.p.name.replace(/^Param\./, "")}: ${c.old} \u2192 ${eff}${c.hint ? ` (${t.typed}: ${c.typed})` : ""}`;
     }).join("\n");
-    if (!confirm(`${t.confirmWrite}\n\n${lines}\n\n${t.writeWarn}`)) return;
+    if (!confirm(`${t.confirmWrite}\n\n${mig ? `${t.confirmMig}\n\n` : ""}${lines}${lines ? "\n\n" : ""}${t.writeWarn}`)) return;
     await this._paramWriteCall({ type: "fan_master/diag/params_write", entry_id: eid, device, changes }, key, eid, device);
   }
   async _paramBackup(eid, device) {
@@ -359,7 +377,7 @@ class FanMasterPanel extends HTMLElement {
   async _paramWriteCall(msg, key, eid, device) {
     this._busy.add(key); delete this._errors[key]; this._render();
     let ok = false;
-    try { await this._hass.callWS(msg); ok = true; this._notice = { type: "success", text: this._t.writeOk }; }
+    try { const res = await this._hass.callWS(msg); ok = true; const warn = res && (res.accepted === false || (res.warnings && res.warnings.length)); this._notice = warn ? { type: "error", text: `${this._t.writeNotAccepted}${res.warnings && res.warnings.length ? " (" + res.warnings.join(", ") + ")" : ""}` } : { type: "success", text: this._t.writeOk }; }
     catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
     finally { this._busy.delete(key); }
     if (ok) { delete this._paramEdits[key]; this._backups[key] = undefined; await this._paramRead(eid, device); this._loadOverview(); }
@@ -396,23 +414,41 @@ class FanMasterPanel extends HTMLElement {
     const forceOpen = !!q || this._pOnlyDiff;
     return [...groups].map(([g, rows]) => `<details class="grp" data-group="${esc(g)}" ${forceOpen || this._pOpen.has(g) ? "open" : ""}><summary>${esc(g || "-")} <span class="sec">(${rows.length})</span></summary>${rows.join("")}</details>`).join("");
   }
+  _renderMigration(data) {
+    const t = this._t; const r = data.migration; const nm = (x) => esc(String(x).replace(/^Param\./, ""));
+    const list = (title, items) => items.length ? `<div><b>${esc(title)} (${items.length})</b><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul></div>` : "";
+    const body = [
+      list(t.migRenamed, (r.renamed || []).map(([a, b]) => `${nm(a)} \u2192 ${nm(b)}`)),
+      list(t.migNew, (r.new_defaults || []).map(nm)),
+      list(t.migDropped, (r.dropped || []).map(nm)),
+      list(t.migReset, (r.reset_invalid || []).map(([n, v, why]) => `${nm(n)}: ${esc(v)} (${esc(why)})`)),
+      list(t.migDefChg, (r.default_changed || []).map(([n, a, b]) => `${nm(n)}: ${esc(a)} \u2192 ${esc(b)}`)),
+      `<div class="sec">${(r.taken || []).length} ${esc(t.migTaken)}</div>`,
+    ].join("");
+    return `<div class="alert info">${esc(t.migAlert)}${data.stored_unreadable ? `<br>${esc(t.migUnreadable)}` : ""}
+      <details><summary>${esc(t.migReport)}</summary>${body}</details></div>`;
+  }
   _renderParams(eid, device, key, disabled) {
     const t = this._t; const data = this._params[key]?.data;
     const d = `data-entry="${esc(eid)}" data-device="${device}"`;
     const readBtn = `<button class="btn" data-act="p_read" ${d} ${disabled}>${esc(t.read)}</button>`;
     let main = `<p class="sec">${esc(t.notRead)}</p>${readBtn}`;
     if (data) {
-      const n = this._pChanges(key).length, m = this._pInvalid(key).length;
+      const n = this._pCount(key), m = this._pInvalid(key).length, mig = this._pMig(key), wr = this._pWritable(key);
+      const unk = t.unknownLayout;
       main = `<div class="toolbar">${readBtn}
         <span class="badge ${data.valid ? "ok" : "err"}" title="${esc(data.validation_error || "")}">${esc(data.valid ? t.valid : t.invalid)}</span>
-        <span class="sec">${esc(t.appl)} ${esc(data.appl_version)} \u2022 ${esc(data.layout_hash)}</span></div>
-        ${data.valid ? "" : `<div class="alert">${esc(t.validErr)}: ${esc(data.validation_error)}</div>`}
+        <span class="sec">${esc(t.appl)} ${esc(data.appl_version)} \u2022 ${esc(t.layoutStored)}: ${esc(data.stored_layout || data.layout_hash)} / ${esc(t.layoutExpected)}: ${esc(data.target_layout || unk)}</span>
+        <span class="badge ${data.layout_match ? "ok" : "err"}">${esc(data.layout_match ? "OK" : data.target_layout ? "\u2260" : "?")}</span></div>
+        ${data.valid || data.validation_error === "unknown stored layout" ? "" : `<div class="alert">${esc(t.validErr)}: ${esc(data.validation_error)}</div>`}
+        ${wr ? "" : `<div class="alert">${esc(t.unknownSw.replace("{v}", data.appl_version || "?"))}</div>`}
+        ${mig ? this._renderMigration(data) : ""}
         <div class="toolbar"><input type="search" id="psearch" placeholder="${esc(t.search)}" value="${esc(this._pFilter)}">
         <button class="btn ${this._pOnlyDiff ? "" : "flat"}" data-act="p_onlydiff">${esc(t.onlyDiff)}</button>
         <button class="btn flat" data-act="p_discard" ${d} ${disabled}>${esc(t.discard)}</button>
         <button class="btn flat" data-act="p_default" ${d} ${disabled}>${esc(t.allDefault)}</button>
-        <button class="btn" data-act="p_write" ${d} ${!n || m || this._job || this._busy.has(key) ? "disabled" : ""}>${esc(t.write)}</button>
-        <span class="sec ${m ? "err" : ""}" id="pending">${esc(this._pendingText(n, m))}</span></div>
+        <button class="btn" data-act="p_write" ${d} ${!n || m || this._job || this._busy.has(key) || !wr ? "disabled" : ""}>${esc(t.write)}</button>
+        <span class="sec ${m ? "err" : ""}" id="pending">${esc(this._pendingText(n, m, mig))}</span></div>
         <div id="plist">${this._renderParamList(key)}</div>`;
     }
     const bl = this._backups[key];
