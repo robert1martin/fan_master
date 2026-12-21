@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SCAN_INTERVAL
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.util.network import is_host_valid
@@ -20,17 +21,28 @@ from homeassistant.util.network import is_host_valid
 from .api import FanMasterConnectionError, FanMasterResponseError, async_probe
 from .const import (
     CONF_DIAG_PORT,
+    CONF_FIRMWARE_SOURCE,
+    CONF_FW_BRANCH,
+    CONF_FW_PATH,
+    CONF_FW_REPOSITORY,
+    CONF_FW_TOKEN,
+    CONF_FW_URL,
+    CONF_FW_USERNAME,
     CONF_MASTER_ID,
     CONF_SERIAL,
     DEFAULT_DIAG_PORT,
+    DEFAULT_FW_BRANCH,
+    DEFAULT_FW_PATHS,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    FW_KINDS,
     MAC_PREFIX,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
     UNIQUE_ID_PREFIX,
 )
+from .firmware_source import FirmwareSourceError, GiteaSource, async_test_source
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -286,24 +298,144 @@ class FanMasterConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+def _source_section_schema(kind: str) -> probatio.Schema:
+    return probatio.Schema(
+        {
+            probatio.Optional(CONF_FW_URL): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.URL)
+            ),
+            probatio.Optional(CONF_FW_REPOSITORY): selector.TextSelector(),
+            probatio.Optional(
+                CONF_FW_BRANCH, default=DEFAULT_FW_BRANCH
+            ): selector.TextSelector(),
+            probatio.Optional(
+                CONF_FW_PATH, default=DEFAULT_FW_PATHS[kind]
+            ): selector.TextSelector(),
+            probatio.Optional(CONF_FW_USERNAME): selector.TextSelector(),
+            probatio.Optional(CONF_FW_TOKEN): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+        }
+    )
+
+
+FIRMWARE_SOURCE_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(kind): section(
+            _source_section_schema(kind), {"collapsed": kind == "slave"}
+        )
+        for kind in FW_KINDS
+    }
+)
+
+_SOURCE_ERRORS = {
+    "auth": "invalid_auth",
+    "not_found": "repo_not_found",
+    "no_file": "no_firmware_file",
+    "cannot_connect": "cannot_connect",
+}
+
+
 class FanMasterOptionsFlow(OptionsFlowWithReload):
     """Handle the options of a Fan Master."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the options."""
+        """Show the options menu."""
+        return self.async_show_menu(
+            step_id="init", menu_options=["general", "firmware_source"]
+        )
+
+    async def async_step_general(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage polling interval and diagnostic port."""
         if user_input is not None:
             return self.async_create_entry(
                 data={
+                    **self.config_entry.options,
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                     CONF_DIAG_PORT: int(user_input[CONF_DIAG_PORT]),
                 }
             )
 
         return self.async_show_form(
-            step_id="init",
+            step_id="general",
             data_schema=self.add_suggested_values_to_schema(
                 OPTIONS_SCHEMA, self.config_entry.options
             ),
+        )
+
+    async def async_step_firmware_source(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure the Gitea firmware sources (stored in the entry options only)."""
+        stored: dict[str, Any] = self.config_entry.options.get(CONF_FIRMWARE_SOURCE, {})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            result: dict[str, dict[str, Any]] = {}
+            for kind in FW_KINDS:
+                data = {
+                    key: (value.strip() if isinstance(value, str) else value)
+                    for key, value in (user_input.get(kind) or {}).items()
+                }
+                old = stored.get(kind) or {}
+                if not data.get(CONF_FW_TOKEN) and data.get(CONF_FW_URL):
+                    # An empty token field keeps the stored token.
+                    data[CONF_FW_TOKEN] = old.get(CONF_FW_TOKEN, "")
+                if not data.get(CONF_FW_URL):
+                    result[kind] = {}
+                    continue
+                result[kind] = data
+                src = GiteaSource.from_options(data)
+                if src is None:
+                    errors[kind] = "repo_not_found"
+                    continue
+                try:
+                    await async_test_source(self.hass, src)
+                except FirmwareSourceError as err:
+                    errors[kind] = _SOURCE_ERRORS.get(err.code, "cannot_connect")
+                except Exception:
+                    _LOGGER.exception("Unexpected error while testing %s source", kind)
+                    errors[kind] = "unknown"
+            if not errors:
+                return self.async_create_entry(
+                    data={**self.config_entry.options, CONF_FIRMWARE_SOURCE: result}
+                )
+            # Sections cannot carry field errors: show a base error naming the sections.
+            suggested = {
+                kind: {
+                    k: v
+                    for k, v in (user_input.get(kind) or {}).items()
+                    if k != CONF_FW_TOKEN
+                }
+                for kind in FW_KINDS
+            }
+            first_error = errors.get("master") or errors["slave"]
+            return self.async_show_form(
+                step_id="firmware_source",
+                data_schema=self.add_suggested_values_to_schema(
+                    FIRMWARE_SOURCE_SCHEMA, suggested
+                ),
+                errors={"base": first_error},
+                description_placeholders={
+                    "sources": ", ".join(
+                        k for k in FW_KINDS if errors.get(k) == first_error
+                    )
+                },
+            )
+
+        suggested = {
+            kind: {
+                k: v for k, v in (stored.get(kind) or {}).items() if k != CONF_FW_TOKEN
+            }
+            for kind in FW_KINDS
+        }
+        return self.async_show_form(
+            step_id="firmware_source",
+            data_schema=self.add_suggested_values_to_schema(
+                FIRMWARE_SOURCE_SCHEMA, suggested
+            ),
+            description_placeholders={"sources": ""},
         )

@@ -24,6 +24,11 @@ from .firmware_jobs import (
     async_flash,
     async_list_firmware,
 )
+from .firmware_source import (
+    FirmwareSourceError,
+    async_fetch_latest,
+    configured_kinds,
+)
 from .param_jobs import (
     async_backup_all,
     async_backup_params,
@@ -413,6 +418,50 @@ async def ws_firmware_delete(
 
 @websocket_api.websocket_command(
     {
+        probatio.Required("type"): "fan_master/diag/firmware_fetch",
+        probatio.Required("entry_id"): str,
+        probatio.Required("kind"): probatio.In(["master", "slave"]),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_firmware_fetch(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Download the newest firmware from the configured Git source and import it."""
+    entry = _entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown or unloaded entry")
+        return
+    try:
+        result = await async_fetch_latest(hass, entry, msg["kind"])
+    except FirmwareSourceError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/firmware_source_status",
+        probatio.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_firmware_source_status(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Which firmware sources are configured for the entry."""
+    entry = _entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown or unloaded entry")
+        return
+    connection.send_result(msg["id"], configured_kinds(entry))
+
+
+@websocket_api.websocket_command(
+    {
         probatio.Required("type"): "fan_master/diag/flash",
         **_DEVICE_COMMAND,
         probatio.Required("filename"): str,
@@ -479,6 +528,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_params_restore,
         ws_firmware_list,
         ws_firmware_delete,
+        ws_firmware_fetch,
+        ws_firmware_source_status,
         ws_flash,
     ):
         websocket_api.async_register_command(hass, handler)

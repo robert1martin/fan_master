@@ -33,6 +33,7 @@ const TEXTS = {
     fwFblWarn: "Attention: The device must not lose power during the bootloader update. If this goes wrong, the device can only be rescued via USB with the PC tool. The application is always flashed as well.",
     fwDowngrade: "Allow downgrade", fwFlashDone: "Firmware flashed.", fwParams: "Parameters", fwParamsUnchanged: "unchanged", fwParamsMigrated: "migrated to the new layout", fwParamsRewritten: "rewritten",
     fwConfirmTitle: "Flash firmware?", fwConfirmBackup: "A parameter backup is created first; parameters are migrated to the new layout if required.", fwConfirmMaster: "Master: Modbus is interrupted for about 1 minute.", fwNeedIdent: "Read the device information first.",
+    fwGitFetch: "Fetch latest firmware from Git", fwGitFetching: "Loading firmware from Git (approx. 17 MB)...", fwGitImported: "Version {v} imported.", fwGitPresent: "Version {v} already present.", fwGitHint: "Set up the Git source in the options of the integration.",
     fwFileFbl: "Bootloader", fwFileAppl: "Application", fwNotAccepted: "Firmware flashed, but the device does not report a plausible dataset - please check parameters and fault memory.",
     prog_check: "Checking", prog_backup: "Backing up parameters", prog_fbl_bootloader: "Bootloader: entering", prog_fbl_erase: "Bootloader: erasing", prog_fbl_transfer: "Bootloader: transfer", prog_fbl_verify: "Bootloader: verifying", prog_fbl_patch: "Bootloader: updating (do not power off!)", prog_fbl_done: "Bootloader updated",
     prog_appl_bootloader: "Application: entering bootloader", prog_appl_erase: "Application: erasing", prog_appl_transfer: "Application: transfer", prog_appl_verify: "Application: verifying", prog_appl_reset: "Application: restarting", prog_appl_done: "Application flashed", prog_verify_versions: "Verifying versions",
@@ -72,6 +73,7 @@ const TEXTS = {
     fwFblWarn: "Achtung: W\u00e4hrend des Bootloader-Updates darf die Stromversorgung des Ger\u00e4ts nicht unterbrochen werden. Bei einem Fehler in diesem Moment ist das Ger\u00e4t nur noch \u00fcber USB mit dem PC-Tool zu retten. Die Applikation wird dabei immer mitgeflasht.",
     fwDowngrade: "Downgrade erlauben", fwFlashDone: "Firmware geflasht.", fwParams: "Parameter", fwParamsUnchanged: "unver\u00e4ndert", fwParamsMigrated: "ins neue Layout migriert", fwParamsRewritten: "neu geschrieben",
     fwConfirmTitle: "Firmware flashen?", fwConfirmBackup: "Vorher wird ein Parameter-Backup erstellt; die Parameter werden bei Bedarf ins neue Layout migriert.", fwConfirmMaster: "Master: Modbus ist ca. 1 Minute unterbrochen.", fwNeedIdent: "Zuerst die Ger\u00e4teinfo lesen.",
+    fwGitFetch: "Neueste Firmware von Git laden", fwGitFetching: "Lade Firmware von Git (ca. 17 MB)...", fwGitImported: "Version {v} importiert.", fwGitPresent: "Version {v} bereits vorhanden.", fwGitHint: "Git-Quelle in den Optionen der Integration einrichten.",
     fwFileFbl: "Bootloader", fwFileAppl: "Applikation", fwNotAccepted: "Firmware geflasht, aber das Ger\u00e4t meldet keinen plausiblen Datensatz - bitte Parameter und Fehlerspeicher pr\u00fcfen.",
     prog_check: "Pr\u00fcfe", prog_backup: "Sichere Parameter", prog_fbl_bootloader: "Bootloader: starte Bootloader", prog_fbl_erase: "Bootloader: l\u00f6sche", prog_fbl_transfer: "Bootloader: \u00dcbertragung", prog_fbl_verify: "Bootloader: pr\u00fcfe", prog_fbl_patch: "Bootloader: aktualisiere (Strom nicht trennen!)", prog_fbl_done: "Bootloader aktualisiert",
     prog_appl_bootloader: "Applikation: starte Bootloader", prog_appl_erase: "Applikation: l\u00f6sche", prog_appl_transfer: "Applikation: \u00dcbertragung", prog_appl_verify: "Applikation: pr\u00fcfe", prog_appl_reset: "Applikation: Neustart", prog_appl_done: "Applikation geflasht", prog_verify_versions: "Pr\u00fcfe Versionen",
@@ -146,6 +148,8 @@ class FanMasterPanel extends HTMLElement {
     this._fw = {};           // key -> list of firmware summaries
     this._fwSel = {};        // key -> {filename, withFbl, downgrade}
     this._uploading = false;
+    this._fetching = false;
+    this._fwSrc = {};        // entry_id -> {master, slave} configured flags
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("input", (e) => this._onParamInput(e));
     this.shadowRoot.addEventListener("change", (e) => { this._onFwInput(e); this._onParamInput(e); });
@@ -173,7 +177,7 @@ class FanMasterPanel extends HTMLElement {
   }
 
   async _loadOverview() {
-    try { const ov = await this._hass.callWS({ type: "fan_master/diag/overview" }); this._entries = ov.entries; this._backendVersion = ov.version; } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    try { const ov = await this._hass.callWS({ type: "fan_master/diag/overview" }); this._fwSrc = {}; this._entries = ov.entries; this._backendVersion = ov.version; } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
     this._render();
   }
 
@@ -253,6 +257,7 @@ class FanMasterPanel extends HTMLElement {
     else if (act === "fw_select") this._fwSelect(entry, dev, el.dataset.file);
     else if (act === "fw_delete") this._fwDelete(entry, dev, el.dataset.file);
     else if (act === "fw_flash") this._fwFlash(entry, dev);
+    else if (act === "fw_git") this._fwGitFetch(entry, dev);
   }
 
   // -- parameters ---------------------------------------------------------
@@ -544,6 +549,22 @@ class FanMasterPanel extends HTMLElement {
     this._uploading = false;
     await this._fwLoad(eid, device);
   }
+  async _fwSourceStatus(eid) {
+    if (this._fwSrc[eid]) return;
+    this._fwSrc[eid] = { master: false, slave: false };
+    try { this._fwSrc[eid] = await this._hass.callWS({ type: "fan_master/diag/firmware_source_status", entry_id: eid }); } catch (err) { /* keep defaults */ }
+    this._render();
+  }
+  async _fwGitFetch(eid, device) {
+    const t = this._t; this._fetching = true; this._notice = { type: "info", text: t.fwGitFetching }; this._render();
+    try {
+      const res = await this._hass.callWS({ type: "fan_master/diag/firmware_fetch", entry_id: eid, kind: Number(device) === 0 ? "master" : "slave" });
+      const tpl = res.status === "imported" ? t.fwGitImported : t.fwGitPresent;
+      this._notice = { type: "success", text: tpl.replace("{v}", res.appl_version || "?") };
+    } catch (err) { this._notice = { type: "error", text: `${t.failed}: ${err?.message || err?.code || err}` }; }
+    this._fetching = false;
+    await this._fwLoad(eid, device);
+  }
   async _fwDelete(eid, device, file) {
     if (!confirm(`${this._t.fwConfirmDelete}\n${file}`)) return;
     try { await this._hass.callWS({ type: "fan_master/diag/firmware_delete", filename: file }); } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
@@ -580,7 +601,12 @@ class FanMasterPanel extends HTMLElement {
     const bld = (v) => (v ? new Date(v).toLocaleString(this._hass.language) : "-");
     const inst = `<table><tr><td class="k">${esc(t.appl)}</td><td>${esc(info.appl_version)} (${esc(bld(info.appl_build))})</td></tr>
       <tr><td class="k">${esc(t.fbl)}</td><td>${esc(info.fbl_version)}</td></tr></table>${identBtn}`;
-    const up = `<label class="btn flat" style="display:inline-block"><input type="file" accept=".heded,.hedz" data-fw="upload" hidden ${disabled || this._uploading ? "disabled" : ""}>${esc(this._uploading ? t.fwUploading : t.fwUpload)}</label>`;
+    this._fwSourceStatus(eid);
+    const gitOk = !!this._fwSrc[eid]?.[Number(device) === 0 ? "master" : "slave"];
+    const git = gitOk
+      ? ` <button class="btn flat" data-act="fw_git" ${d} ${disabled || this._fetching || this._uploading ? "disabled" : ""}>${esc(t.fwGitFetch)}</button>${this._fetching ? ` <span class="spin"></span> ${esc(t.fwGitFetching)}` : ""}`
+      : `<p class="sec" style="font-size:12px">${esc(t.fwGitHint)}</p>`;
+    const up = `<label class="btn flat" style="display:inline-block"><input type="file" accept=".heded,.hedz" data-fw="upload" hidden ${disabled || this._uploading ? "disabled" : ""}>${esc(this._uploading ? t.fwUploading : t.fwUpload)}</label>${git}`;
     const list = this._fw[key];
     const sel = this._fwSel[key];
     let table = "";

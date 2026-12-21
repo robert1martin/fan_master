@@ -48,6 +48,13 @@
     "step": {
       "init": {
         "title": "Fan Master options",
+        "menu_options": {
+          "general": "Polling interval and diagnostic port",
+          "firmware_source": "Firmware source (Git)"
+        }
+      },
+      "general": {
+        "title": "Fan Master options",
         "data": {
           "scan_interval": "Polling interval",
           "diag_port": "Diagnostic port"
@@ -56,7 +63,60 @@
           "scan_interval": "Time between two reads of the Fan Master in seconds (5-300).",
           "diag_port": "TCP port of the diagnostic interface (default 10000). Only used for diagnostics, parameters and firmware updates."
         }
+      },
+      "firmware_source": {
+        "title": "Firmware source (Gitea)",
+        "description": "Private Gitea server to fetch the newest firmware from (branch master). Leave the server URL empty to disable a source. Credentials are stored only in this entry. {sources}",
+        "sections": {
+          "master": {
+            "name": "Fan Master firmware",
+            "description": "Repository of the Fan Master firmware.",
+            "data": {
+              "url": "Server URL",
+              "repository": "Repository",
+              "branch": "Branch",
+              "path": "Directory",
+              "username": "User name",
+              "token": "Access token"
+            },
+            "data_description": {
+              "url": "Base URL of the Gitea server, e.g. https://git.example.com",
+              "repository": "Owner and repository name, e.g. owner/repo",
+              "branch": "Branch to read the firmware from (default master).",
+              "path": "Directory containing the .heded files.",
+              "username": "Optional. If set, HTTP basic authentication is used with the token as password.",
+              "token": "Personal access token (or password). Leave empty to keep the stored one."
+            }
+          },
+          "slave": {
+            "name": "Fan controller firmware",
+            "description": "Repository of the fan controller firmware.",
+            "data": {
+              "url": "Server URL",
+              "repository": "Repository",
+              "branch": "Branch",
+              "path": "Directory",
+              "username": "User name",
+              "token": "Access token"
+            },
+            "data_description": {
+              "url": "Base URL of the Gitea server, e.g. https://git.example.com",
+              "repository": "Owner and repository name, e.g. owner/repo",
+              "branch": "Branch to read the firmware from (default master).",
+              "path": "Directory containing the .heded files.",
+              "username": "Optional. If set, HTTP basic authentication is used with the token as password.",
+              "token": "Personal access token (or password). Leave empty to keep the stored one."
+            }
+          }
+        }
       }
+    },
+    "error": {
+      "invalid_auth": "Authentication failed for: {sources}. Check user name and token.",
+      "repo_not_found": "Repository, branch or directory not found for: {sources}.",
+      "no_firmware_file": "No .heded firmware file found for: {sources}.",
+      "cannot_connect": "Cannot connect to the Git server for: {sources}.",
+      "unknown": "Unexpected error for: {sources}."
     }
   },
   "entity": {

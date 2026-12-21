@@ -48,6 +48,13 @@
     "step": {
       "init": {
         "title": "Fan-Master-Optionen",
+        "menu_options": {
+          "general": "Abfrageintervall und Diagnose-Port",
+          "firmware_source": "Firmware-Quelle (Git)"
+        }
+      },
+      "general": {
+        "title": "Fan-Master-Optionen",
         "data": {
           "scan_interval": "Abfrageintervall",
           "diag_port": "Diagnose-Port"
@@ -56,7 +63,60 @@
           "scan_interval": "Zeit zwischen zwei Abfragen des Fan Masters in Sekunden (5-300).",
           "diag_port": "TCP-Port der Diagnoseschnittstelle (Standard 10000). Wird nur für Diagnose, Parameter und Firmware-Updates verwendet."
         }
+      },
+      "firmware_source": {
+        "title": "Firmware-Quelle (Gitea)",
+        "description": "Privater Gitea-Server, von dem die neueste Firmware (Branch master) geladen wird. Eine leere Server-URL deaktiviert die jeweilige Quelle. Zugangsdaten werden nur in diesem Eintrag gespeichert. {sources}",
+        "sections": {
+          "master": {
+            "name": "Firmware des Fan Masters",
+            "description": "Repository der Fan-Master-Firmware.",
+            "data": {
+              "url": "Server-URL",
+              "repository": "Repository",
+              "branch": "Branch",
+              "path": "Verzeichnis",
+              "username": "Benutzername",
+              "token": "Zugriffstoken"
+            },
+            "data_description": {
+              "url": "Basis-URL des Gitea-Servers, z. B. https://git.example.com",
+              "repository": "Besitzer und Repository-Name, z. B. besitzer/repo",
+              "branch": "Branch, aus dem die Firmware gelesen wird (Standard master).",
+              "path": "Verzeichnis mit den .heded-Dateien.",
+              "username": "Optional. Wenn gesetzt, wird HTTP-Basic-Authentifizierung mit dem Token als Passwort verwendet.",
+              "token": "Persönliches Zugriffstoken (oder Passwort). Leer lassen, um das gespeicherte beizubehalten."
+            }
+          },
+          "slave": {
+            "name": "Firmware der Lüfterregler",
+            "description": "Repository der Lüfterregler-Firmware.",
+            "data": {
+              "url": "Server-URL",
+              "repository": "Repository",
+              "branch": "Branch",
+              "path": "Verzeichnis",
+              "username": "Benutzername",
+              "token": "Zugriffstoken"
+            },
+            "data_description": {
+              "url": "Basis-URL des Gitea-Servers, z. B. https://git.example.com",
+              "repository": "Besitzer und Repository-Name, z. B. besitzer/repo",
+              "branch": "Branch, aus dem die Firmware gelesen wird (Standard master).",
+              "path": "Verzeichnis mit den .heded-Dateien.",
+              "username": "Optional. Wenn gesetzt, wird HTTP-Basic-Authentifizierung mit dem Token als Passwort verwendet.",
+              "token": "Persönliches Zugriffstoken (oder Passwort). Leer lassen, um das gespeicherte beizubehalten."
+            }
+          }
+        }
       }
+    },
+    "error": {
+      "invalid_auth": "Anmeldung fehlgeschlagen für: {sources}. Benutzername und Token prüfen.",
+      "repo_not_found": "Repository, Branch oder Verzeichnis nicht gefunden für: {sources}.",
+      "no_firmware_file": "Keine .heded-Firmware-Datei gefunden für: {sources}.",
+      "cannot_connect": "Keine Verbindung zum Git-Server für: {sources}.",
+      "unknown": "Unerwarteter Fehler für: {sources}."
     }
   },
   "entity": {
