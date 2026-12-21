@@ -1,0 +1,273 @@
+"""Firmware store, import and flash job (FBL + APPL + parameter migration)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+from .diag import DiagSession, UdsClient, read_ecu_info
+from .diag.flasher import (
+    ADDR_APPL,
+    ADDR_FBL,
+    FlashError,
+    download_part,
+    secureboot_trailer,
+)
+from .diag.fwstore import (
+    compare_versions,
+    import_bytes,
+    list_store,
+    summary_of,
+    valid_filename,
+)
+from .diag.heded import FirmwareFile, FirmwareFileError, load_firmware
+from .diag.params import ParamSchema
+from .diag_manager import get_diag_manager
+from .param_jobs import (
+    _backup_device_values,
+    _dataset_rejected,
+    _read_device_block,
+    _wait_for_application,
+    check_master_plausible,
+    register_param_config,
+    target_layout,
+    write_block_in_session,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+FIRMWARE_DIR_NAME = ("fan_master", "firmware")
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+PROGRESS_FBL = (0.0, 45.0)
+PROGRESS_APPL_AFTER_FBL = (45.0, 90.0)
+PROGRESS_APPL_ONLY = (0.0, 90.0)
+PROGRESS_PARAMS = (90.0, 100.0)
+
+
+def _store(hass: HomeAssistant) -> Path:
+    return Path(hass.config.path(*FIRMWARE_DIR_NAME))
+
+
+async def async_import_firmware(
+    hass: HomeAssistant, data: bytes, filename: str
+) -> dict[str, Any]:
+    """Parse and store an uploaded .heded/.hedz file; register its parameter config."""
+    fw, name = await hass.async_add_executor_job(
+        import_bytes, _store(hass), data, filename
+    )
+    appl = fw.appl
+    assert appl is not None
+    if appl.parameter_cfg:
+        await register_param_config(hass, fw.ecu_id, appl.version, appl.parameter_cfg)
+    return summary_of(fw, name)
+
+
+async def async_list_firmware(
+    hass: HomeAssistant, device_id: int | None = None
+) -> list[dict[str, Any]]:
+    """Stored firmware files (newest build first), optionally of one ECU id."""
+    return await hass.async_add_executor_job(list_store, _store(hass), device_id)
+
+
+async def async_delete_firmware(hass: HomeAssistant, filename: str) -> None:
+    """Delete a stored firmware file."""
+    if not valid_filename(filename):
+        raise FirmwareFileError("invalid firmware filename")
+    path = _store(hass) / filename
+
+    def _delete() -> None:
+        if not path.is_file():
+            raise FirmwareFileError("firmware file not found")
+        path.unlink()
+
+    await hass.async_add_executor_job(_delete)
+
+
+def _load(hass: HomeAssistant, filename: str) -> Any:
+    if not valid_filename(filename):
+        raise FirmwareFileError("invalid firmware filename")
+    path = _store(hass) / filename
+    if not path.is_file():
+        raise FirmwareFileError("firmware file not found")
+    return hass.async_add_executor_job(load_firmware, path)
+
+
+def _new_layout(fw: FirmwareFile) -> str | None:
+    cfg = fw.appl.parameter_cfg if fw.appl else None
+    if not cfg:
+        return None
+    layout = ParamSchema.from_config(cfg).block_config["LayoutHash"]["value"]
+    return f"{layout:08x}"
+
+
+async def async_flash(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device: int,
+    filename: str,
+    *,
+    include_fbl: bool,
+    allow_downgrade: bool,
+) -> dict[str, Any]:
+    """Flash (FBL +) APPL of ``device`` and migrate its parameters (one job)."""
+    manager = get_diag_manager(hass)
+    coordinator = getattr(entry, "runtime_data", None)
+    fw: FirmwareFile = await _load(hass, filename)
+    appl = fw.appl
+    if appl is None:
+        raise FirmwareFileError("firmware contains no APPL part")
+    fbl = fw.parts.get("FBL")
+    if include_fbl and fbl is None:
+        raise FirmwareFileError("firmware file contains no bootloader (FBL)")
+    if appl.parameter_cfg:
+        await register_param_config(hass, fw.ecu_id, appl.version, appl.parameter_cfg)
+    new_layout = _new_layout(fw) or await target_layout(hass, fw.ecu_id, appl.version)
+
+    async def _job(session: DiagSession) -> dict[str, Any]:
+        client = session.client(device)
+        is_master = device == 0
+
+        async def _reconnect() -> UdsClient:
+            return await session.reconnect()
+
+        # 1. identify and check
+        manager.update_progress(0, "check")
+        info = await read_ecu_info(client)
+        if info.device_id != fw.ecu_id:
+            raise FlashError(
+                f"firmware is for ECU {fw.ecu_id}, device reports {info.device_id}"
+            )
+        if (
+            not allow_downgrade
+            and compare_versions(appl.version, info.appl_version) == "older"
+        ):
+            raise FlashError(
+                f"downgrade of application {info.appl_version} -> {appl.version} "
+                "not allowed"
+            )
+        if (
+            include_fbl
+            and fbl is not None
+            and not allow_downgrade
+            and compare_versions(fbl.version, info.fbl_version) == "older"
+        ):
+            raise FlashError(
+                f"downgrade of bootloader {info.fbl_version} -> {fbl.version} "
+                "not allowed"
+            )
+
+        # 2. backup of the current parameters (only possible with a running APPL)
+        backup_name: str | None = None
+        old_values: dict[str, Any] | None = None
+        old_layout: str | None = None
+        if info.app_state == 3:
+            manager.update_progress(0, "backup")
+            backup_name, old_values, old_layout = await _backup_device_values(
+                hass, entry, session, device, "before_flash"
+            )
+
+        # 4. download
+        active = client
+        if include_fbl and fbl is not None:
+            active = await download_part(
+                active,
+                address=ADDR_FBL,
+                data=fbl.data + secureboot_trailer(fbl.checksum),
+                progress=manager.update_progress,
+                is_master=is_master,
+                reconnect=_reconnect,
+                verify_address=ADDR_FBL,
+                finalize="fbl_patch",
+                progress_range=PROGRESS_FBL,
+                stage="fbl",
+            )
+            state_ok = (await read_ecu_info(active)).fbl_version == fbl.version
+            if not state_ok:
+                raise FlashError("bootloader version mismatch after update")
+        await download_part(
+            active,
+            address=ADDR_APPL,
+            data=appl.data + secureboot_trailer(appl.checksum),
+            progress=manager.update_progress,
+            is_master=is_master,
+            reconnect=_reconnect,
+            verify_address=ADDR_APPL,
+            finalize="reset",
+            progress_range=PROGRESS_APPL_AFTER_FBL
+            if include_fbl
+            else PROGRESS_APPL_ONLY,
+            stage="appl",
+        )
+
+        # 5. verify the installed versions
+        manager.update_progress(PROGRESS_PARAMS[0], "verify_versions")
+        client = await _wait_for_application(session, device)
+        new_info = await read_ecu_info(client)
+        if new_info.appl_version != appl.version:
+            raise FlashError(
+                f"application version mismatch after flash: {new_info.appl_version} "
+                f"!= {appl.version}"
+            )
+        if include_fbl and fbl is not None and new_info.fbl_version != fbl.version:
+            raise FlashError(
+                f"bootloader version mismatch after flash: {new_info.fbl_version} "
+                f"!= {fbl.version}"
+            )
+
+        # 6. parameters
+        result: dict[str, Any] = {
+            "ok": True,
+            "appl_version": new_info.appl_version,
+            "fbl_version": new_info.fbl_version,
+            "params": "unchanged",
+            "backup": backup_name,
+            "accepted": True,
+            "warnings": [],
+        }
+        block = await _read_device_block(hass, client, device)
+        stored = f"{block.layout_hash:08x}"
+        rejected, read_failed = await _dataset_rejected(client)
+        if read_failed:
+            result["warnings"].append("dtc_read_failed")
+        if new_layout is None:
+            result["warnings"].append("target_layout_unknown")
+        elif stored != new_layout or rejected:
+            if old_values is None or old_layout is None:
+                raise FlashError(
+                    "parameters must be migrated but no backup values are available"
+                )
+            manager.update_progress(PROGRESS_PARAMS[0], "params")
+            wres = await write_block_in_session(
+                hass,
+                entry,
+                session,
+                device,
+                old_values,
+                source_layout=old_layout,
+                backup_reason=None,
+                progress_range=PROGRESS_PARAMS,
+                stage="params",
+            )
+            result["params"] = "migrated" if stored != new_layout else "rewritten"
+            if "restore_migration" in wres:
+                result["migration"] = wres["restore_migration"]
+            result["warnings"] += wres.get("warnings", [])
+            result["accepted"] = wres.get("accepted", True)
+        manager.update_progress(100, "done")
+        return result
+
+    is_master = device == 0
+    if is_master and coordinator is not None:
+        coordinator.diag_paused = True
+    try:
+        result = await manager.run(entry, _job, kind="flash", device=device)
+    finally:
+        if coordinator is not None and is_master:
+            coordinator.diag_paused = False
+            await coordinator.async_request_refresh()
+    check_master_plausible(entry, device, result)
+    return result

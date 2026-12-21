@@ -90,19 +90,23 @@ def parse_firmware(obj: dict[str, Any]) -> FirmwareFile:
     return fw
 
 
-def load_firmware(path: str | Path) -> FirmwareFile:
-    """Load a .heded/.hedz file (sync; run in an executor)."""
-    raw = Path(path).read_bytes()
+def parse_firmware_bytes(raw: bytes, name: str = "firmware") -> FirmwareFile:
+    """Parse .heded (JSON) or .hedz (gzip JSON) bytes (sync; run in an executor)."""
     try:
         if raw[:2] == GZIP_MAGIC:
             raw = gzip.decompress(raw)
         obj = json.loads(raw.decode("utf-8-sig"))
     except (OSError, EOFError, zlib.error, ValueError) as err:
-        raise FirmwareFileError(f"cannot read {path}: {err}") from err
+        raise FirmwareFileError(f"cannot read {name}: {err}") from err
     del raw
     if not isinstance(obj, dict):
         raise FirmwareFileError("not a firmware container")
     return parse_firmware(obj)
+
+
+def load_firmware(path: str | Path) -> FirmwareFile:
+    """Load a .heded/.hedz file (sync; run in an executor)."""
+    return parse_firmware_bytes(Path(path).read_bytes(), str(path))
 
 
 def save_slim(fw: FirmwareFile, path: str | Path) -> None:

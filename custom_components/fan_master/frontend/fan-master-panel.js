@@ -27,6 +27,16 @@ const TEXTS = {
     migUnreadable: "The stored layout is unknown; the defaults of the new layout are shown.",
     migReport: "Migration report", migRenamed: "Renamed", migNew: "New (default)", migDropped: "Dropped", migReset: "Reset (invalid)", migDefChg: "Changed defaults (note)", migTaken: "taken over unchanged",
     confirmMig: "Layout migration is active: the whole parameter block is rewritten in the new layout.", unknownLayout: "unknown",
+    firmware: "Firmware", fwInstalled: "Installed", fwUpload: "Upload firmware file", fwUploading: "Uploading...", fwUploaded: "Firmware file imported:",
+    fwAvailable: "Available firmware files", fwNone: "No firmware files for this device type.", fwNewer: "newer", fwSame: "same", fwOlder: "older", fwUnknownCmp: "?",
+    fwFlash: "Flash", fwDelete: "Delete", fwConfirmDelete: "Delete this firmware file?", fwSelect: "Select", fwSelected: "selected", fwWithFbl: "Also flash bootloader",
+    fwFblWarn: "Attention: The device must not lose power during the bootloader update. If this goes wrong, the device can only be rescued via USB with the PC tool. The application is always flashed as well.",
+    fwDowngrade: "Allow downgrade", fwFlashDone: "Firmware flashed.", fwParams: "Parameters", fwParamsUnchanged: "unchanged", fwParamsMigrated: "migrated to the new layout", fwParamsRewritten: "rewritten",
+    fwConfirmTitle: "Flash firmware?", fwConfirmBackup: "A parameter backup is created first; parameters are migrated to the new layout if required.", fwConfirmMaster: "Master: Modbus is interrupted for about 1 minute.", fwNeedIdent: "Read the device information first.",
+    fwFileFbl: "Bootloader", fwFileAppl: "Application", fwNotAccepted: "Firmware flashed, but the device does not report a plausible dataset - please check parameters and fault memory.",
+    prog_check: "Checking", prog_backup: "Backing up parameters", prog_fbl_bootloader: "Bootloader: entering", prog_fbl_erase: "Bootloader: erasing", prog_fbl_transfer: "Bootloader: transfer", prog_fbl_verify: "Bootloader: verifying", prog_fbl_patch: "Bootloader: updating (do not power off!)", prog_fbl_done: "Bootloader updated",
+    prog_appl_bootloader: "Application: entering bootloader", prog_appl_erase: "Application: erasing", prog_appl_transfer: "Application: transfer", prog_appl_verify: "Application: verifying", prog_appl_reset: "Application: restarting", prog_appl_done: "Application flashed", prog_verify_versions: "Verifying versions",
+    prog_params: "Parameters: updating", prog_params_read: "Parameters: reading", prog_params_bootloader: "Parameters: entering bootloader", prog_params_transfer: "Parameters: transfer", prog_params_erase: "Parameters: erasing", prog_params_verify: "Parameters: verifying", prog_params_reset: "Parameters: restarting", prog_params_done: "Parameters written", prog_verify: "Verifying", prog_done: "Done",
 
   },
   de: {
@@ -56,6 +66,16 @@ const TEXTS = {
     migUnreadable: "Das gespeicherte Layout ist unbekannt; die Standardwerte des neuen Layouts werden angezeigt.",
     migReport: "Migrationsbericht", migRenamed: "Umbenannt", migNew: "Neu (Default)", migDropped: "Entfallen", migReset: "Zur\u00fcckgesetzt (Grund)", migDefChg: "Ge\u00e4nderte Defaults (Hinweis)", migTaken: "unver\u00e4ndert \u00fcbernommen",
     confirmMig: "Layout-Migration aktiv: Der gesamte Parameterblock wird im neuen Layout neu geschrieben.", unknownLayout: "unbekannt",
+    firmware: "Firmware", fwInstalled: "Installiert", fwUpload: "Firmware-Datei hochladen", fwUploading: "Lade hoch...", fwUploaded: "Firmware-Datei importiert:",
+    fwAvailable: "Verf\u00fcgbare Firmware-Dateien", fwNone: "Keine Firmware-Dateien f\u00fcr diesen Ger\u00e4tetyp.", fwNewer: "neuer", fwSame: "gleich", fwOlder: "\u00e4lter", fwUnknownCmp: "?",
+    fwFlash: "Flashen", fwDelete: "L\u00f6schen", fwConfirmDelete: "Diese Firmware-Datei l\u00f6schen?", fwSelect: "Ausw\u00e4hlen", fwSelected: "ausgew\u00e4hlt", fwWithFbl: "Bootloader mitflashen",
+    fwFblWarn: "Achtung: W\u00e4hrend des Bootloader-Updates darf die Stromversorgung des Ger\u00e4ts nicht unterbrochen werden. Bei einem Fehler in diesem Moment ist das Ger\u00e4t nur noch \u00fcber USB mit dem PC-Tool zu retten. Die Applikation wird dabei immer mitgeflasht.",
+    fwDowngrade: "Downgrade erlauben", fwFlashDone: "Firmware geflasht.", fwParams: "Parameter", fwParamsUnchanged: "unver\u00e4ndert", fwParamsMigrated: "ins neue Layout migriert", fwParamsRewritten: "neu geschrieben",
+    fwConfirmTitle: "Firmware flashen?", fwConfirmBackup: "Vorher wird ein Parameter-Backup erstellt; die Parameter werden bei Bedarf ins neue Layout migriert.", fwConfirmMaster: "Master: Modbus ist ca. 1 Minute unterbrochen.", fwNeedIdent: "Zuerst die Ger\u00e4teinfo lesen.",
+    fwFileFbl: "Bootloader", fwFileAppl: "Applikation", fwNotAccepted: "Firmware geflasht, aber das Ger\u00e4t meldet keinen plausiblen Datensatz - bitte Parameter und Fehlerspeicher pr\u00fcfen.",
+    prog_check: "Pr\u00fcfe", prog_backup: "Sichere Parameter", prog_fbl_bootloader: "Bootloader: starte Bootloader", prog_fbl_erase: "Bootloader: l\u00f6sche", prog_fbl_transfer: "Bootloader: \u00dcbertragung", prog_fbl_verify: "Bootloader: pr\u00fcfe", prog_fbl_patch: "Bootloader: aktualisiere (Strom nicht trennen!)", prog_fbl_done: "Bootloader aktualisiert",
+    prog_appl_bootloader: "Applikation: starte Bootloader", prog_appl_erase: "Applikation: l\u00f6sche", prog_appl_transfer: "Applikation: \u00dcbertragung", prog_appl_verify: "Applikation: pr\u00fcfe", prog_appl_reset: "Applikation: Neustart", prog_appl_done: "Applikation geflasht", prog_verify_versions: "Pr\u00fcfe Versionen",
+    prog_params: "Parameter: aktualisiere", prog_params_read: "Parameter: lese", prog_params_bootloader: "Parameter: starte Bootloader", prog_params_transfer: "Parameter: \u00dcbertragung", prog_params_erase: "Parameter: l\u00f6sche", prog_params_verify: "Parameter: pr\u00fcfe", prog_params_reset: "Parameter: Neustart", prog_params_done: "Parameter geschrieben", prog_verify: "Pr\u00fcfe", prog_done: "Fertig",
 
   },
 };
@@ -122,9 +142,12 @@ class FanMasterPanel extends HTMLElement {
     this._pFilter = ""; this._pOnlyDiff = false; this._pOpen = new Set();
     this._backups = {};      // key -> list | undefined
     this._backupAllRes = {}; // entry_id -> {ok, failed:[names]}
+    this._fw = {};           // key -> list of firmware summaries
+    this._fwSel = {};        // key -> {filename, withFbl, downgrade}
+    this._uploading = false;
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("input", (e) => this._onParamInput(e));
-    this.shadowRoot.addEventListener("change", (e) => this._onParamInput(e));
+    this.shadowRoot.addEventListener("change", (e) => { this._onFwInput(e); this._onParamInput(e); });
     this.shadowRoot.addEventListener("toggle", (e) => {
       const d = e.target;
       if (d?.classList?.contains("grp") && !this._pFilter && !this._pOnlyDiff) { if (d.open) this._pOpen.add(d.dataset.group); else this._pOpen.delete(d.dataset.group); }
@@ -208,7 +231,10 @@ class FanMasterPanel extends HTMLElement {
     this._notice = null;
     if (act === "open") { this._view = { entry_id: entry, device: dev }; this._tab = "info"; this._render(); }
     else if (act === "back") { this._view = null; this._loadOverview(); }
-    else if (act === "tab") { this._tab = el.dataset.tab; this._render(); }
+    else if (act === "tab") {
+      this._tab = el.dataset.tab; this._render();
+      if (this._tab === "firmware" && this._view && !this._fw[this._key(this._view.entry_id, this._view.device)]) this._fwLoad(this._view.entry_id, this._view.device);
+    }
     else if (act === "identify") this._identify(entry, dev);
     else if (act === "identify_all") this._identifyAll(entry);
     else if (act === "read_dtcs") this._readDtcs(entry, dev);
@@ -222,6 +248,10 @@ class FanMasterPanel extends HTMLElement {
     else if (act === "p_backup") this._paramBackup(entry, dev);
     else if (act === "backup_all") this._backupAll(entry);
     else if (act === "p_restore") this._paramRestore(entry, dev, el.dataset.file);
+    else if (act === "fw_load") this._fwLoad(entry, dev);
+    else if (act === "fw_select") this._fwSelect(entry, dev, el.dataset.file);
+    else if (act === "fw_delete") this._fwDelete(entry, dev, el.dataset.file);
+    else if (act === "fw_flash") this._fwFlash(entry, dev);
   }
 
   // -- parameters ---------------------------------------------------------
@@ -457,11 +487,126 @@ class FanMasterPanel extends HTMLElement {
     return main + backups;
   }
 
+  // -- firmware -----------------------------------------------------------
+  _ident(entryId, device) {
+    const entry = this._entries.find((e) => e.entry_id === entryId);
+    return device === 0 ? entry?.master.identification : entry?.slaves.find((s) => s.id === device)?.identification;
+  }
+  _verCmp(a, b) {
+    const x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number);
+    if (x.length < 3 || y.length < 3 || x.some(Number.isNaN) || y.some(Number.isNaN)) return "unknown";
+    for (let i = 0; i < 3; i++) { if (x[i] !== y[i]) return x[i] > y[i] ? "newer" : "older"; }
+    return "same";
+  }
+  _fwBadge(c) {
+    const t = this._t; const m = { newer: [t.fwNewer, "ok"], same: [t.fwSame, ""], older: [t.fwOlder, "err"], unknown: [t.fwUnknownCmp, ""] }[c];
+    return `<span class="badge ${m[1]}">${esc(m[0])}</span>`;
+  }
+  async _fwLoad(eid, device) {
+    const key = this._key(eid, device); const ident = this._ident(eid, device);
+    try { this._fw[key] = await this._hass.callWS({ type: "fan_master/diag/firmware_list", ...(ident?.info?.device_id != null ? { device_id: ident.info.device_id } : {}) }); }
+    catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    const sel = this._fwSel[key];
+    if (sel && !(this._fw[key] || []).some((f) => f.filename === sel.filename)) delete this._fwSel[key];
+    this._render();
+  }
+  _fwSelect(eid, device, file) {
+    const key = this._key(eid, device); const f = (this._fw[key] || []).find((x) => x.filename === file); if (!f) return;
+    const info = this._ident(eid, device)?.info;
+    this._fwSel[key] = { filename: file, withFbl: !!f.fbl_version && f.fbl_version !== info?.fbl_version, downgrade: false };
+    this._render();
+  }
+  _onFwInput(e) {
+    const el = e.target; if (!el?.dataset?.fw || !this._view) return;
+    const { entry_id: eid, device } = this._view; const key = this._key(eid, device);
+    if (el.dataset.fw === "upload") { const f = el.files?.[0]; el.value = ""; if (f) this._fwUpload(f, eid, device); return; }
+    const sel = this._fwSel[key]; if (!sel) return;
+    if (el.dataset.fw === "withfbl") sel.withFbl = el.checked;
+    else if (el.dataset.fw === "downgrade") sel.downgrade = el.checked;
+    this._render();
+  }
+  // Gzip in the browser: keeps the ~17 MB container small on the wire (parse_firmware accepts gzip).
+  async _gzipBlob(file) {
+    if (typeof CompressionStream === "undefined" || /\.hedz$/i.test(file.name)) return file;
+    return await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+  }
+  async _fwUpload(file, eid, device) {
+    this._uploading = true; this._notice = { type: "info", text: this._t.fwUploading }; this._render();
+    try {
+      const blob = await this._gzipBlob(file);
+      const fd = new FormData(); fd.append("file", blob, file.name);
+      const resp = await fetch("/api/fan_master/firmware", { method: "POST", headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` }, body: fd });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.message || `HTTP ${resp.status}`);
+      this._notice = { type: "success", text: `${this._t.fwUploaded} ${body.filename} (APPL ${body.appl_version}${body.fbl_version ? `, FBL ${body.fbl_version}` : ""})` };
+    } catch (err) { this._notice = { type: "error", text: `${this._t.failed}: ${err.message || err}` }; }
+    this._uploading = false;
+    await this._fwLoad(eid, device);
+  }
+  async _fwDelete(eid, device, file) {
+    if (!confirm(`${this._t.fwConfirmDelete}\n${file}`)) return;
+    try { await this._hass.callWS({ type: "fan_master/diag/firmware_delete", filename: file }); } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    await this._fwLoad(eid, device);
+  }
+  async _fwFlash(eid, device) {
+    const t = this._t; const key = this._key(eid, device); const sel = this._fwSel[key];
+    const f = (this._fw[key] || []).find((x) => x.filename === sel?.filename); const info = this._ident(eid, device)?.info; if (!f || !info) return;
+    const entry = this._entries.find((e) => e.entry_id === eid);
+    const name = device === 0 ? t.master : entry?.slaves.find((s) => s.id === device)?.name || `${t.slave} ${device}`;
+    const withFbl = !!sel.withFbl && !!f.fbl_version;
+    const lines = [t.fwConfirmTitle, "", `${name} (${entry?.title || ""})`, `${t.fwFileAppl}: ${info.appl_version} \u2192 ${f.appl_version}`];
+    if (withFbl) lines.push(`${t.fwFileFbl}: ${info.fbl_version} \u2192 ${f.fbl_version}`, "", t.fwFblWarn);
+    lines.push("", t.fwConfirmBackup); if (device === 0) lines.push(t.fwConfirmMaster);
+    if (!confirm(lines.join("\n"))) return;
+    this._busy.add(key); delete this._errors[key]; this._notice = null; this._render();
+    try {
+      const res = await this._hass.callWS({ type: "fan_master/diag/flash", entry_id: eid, device, filename: f.filename, include_fbl: withFbl, allow_downgrade: !!sel.downgrade });
+      const pm = { unchanged: t.fwParamsUnchanged, migrated: t.fwParamsMigrated, rewritten: t.fwParamsRewritten }[res.params] || res.params;
+      const w = res.warnings || []; const warn = res.accepted === false || w.length > 0;
+      this._notice = { type: warn ? "error" : "success", text: `${warn ? t.fwNotAccepted : t.fwFlashDone} APPL ${res.appl_version}, FBL ${res.fbl_version}. ${t.fwParams}: ${pm}.${res.backup ? ` Backup: ${res.backup}` : ""}${w.length ? ` (${w.join(", ")})` : ""}` };
+      delete this._params[key]; delete this._paramEdits[key]; this._backups[key] = undefined;
+    } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    finally { this._busy.delete(key); }
+    const notice = this._notice;
+    await this._identify(eid, device); this._notice = notice;
+    this._loadOverview(); this._fwLoad(eid, device);
+  }
+  _renderFirmware(eid, device, key, disabled) {
+    const t = this._t; const d = `data-entry="${esc(eid)}" data-device="${device}"`;
+    const info = this._ident(eid, device)?.info;
+    const identBtn = `<button class="btn" data-act="identify" ${d} ${disabled}>${esc(t.refresh)}</button>`;
+    if (!info) return `<p class="sec">${esc(t.fwNeedIdent)}</p>${identBtn}`;
+    const bld = (v) => (v ? new Date(v).toLocaleString(this._hass.language) : "-");
+    const inst = `<table><tr><td class="k">${esc(t.appl)}</td><td>${esc(info.appl_version)} (${esc(bld(info.appl_build))})</td></tr>
+      <tr><td class="k">${esc(t.fbl)}</td><td>${esc(info.fbl_version)}</td></tr></table>${identBtn}`;
+    const up = `<label class="btn flat" style="display:inline-block"><input type="file" accept=".heded,.hedz" data-fw="upload" hidden ${disabled || this._uploading ? "disabled" : ""}>${esc(this._uploading ? t.fwUploading : t.fwUpload)}</label>`;
+    const list = this._fw[key];
+    const sel = this._fwSel[key];
+    let table = "";
+    if (list) {
+      table = list.length ? `<table><tr><th>${esc(t.fwFileAppl)}</th><th>${esc(t.build)}</th><th>${esc(t.fwFileFbl)}</th><th></th><th></th></tr>${list.map((f) => {
+        const on = sel?.filename === f.filename;
+        return `<tr><td>${esc(f.appl_version)} ${this._fwBadge(this._verCmp(f.appl_version, info.appl_version))}</td><td>${esc(bld(f.appl_build))}</td><td>${esc(f.fbl_version || "-")} ${f.fbl_version ? this._fwBadge(this._verCmp(f.fbl_version, info.fbl_version)) : ""}</td>
+          <td><button class="btn ${on ? "" : "flat"}" data-act="fw_select" ${d} data-file="${esc(f.filename)}" ${disabled}>${esc(on ? t.fwSelected : t.fwSelect)}</button></td>
+          <td><button class="btn flat" data-act="fw_delete" ${d} data-file="${esc(f.filename)}" ${disabled}>${esc(t.fwDelete)}</button></td></tr>`;
+      }).join("")}</table>` : `<p class="sec">${esc(t.fwNone)}</p>`;
+    }
+    let flash = "";
+    const f = sel && (list || []).find((x) => x.filename === sel.filename);
+    if (f) {
+      const older = this._verCmp(f.appl_version, info.appl_version) === "older" || (sel.withFbl && this._verCmp(f.fbl_version, info.fbl_version) === "older");
+      const fblOpt = f.fbl_version ? `<div><label><input type="checkbox" data-fw="withfbl" ${sel.withFbl ? "checked" : ""} ${disabled}> ${esc(t.fwWithFbl)}</label></div>${sel.withFbl ? `<div class="alert">${esc(t.fwFblWarn)}</div>` : ""}` : "";
+      const dg = older ? `<div><label><input type="checkbox" data-fw="downgrade" ${sel.downgrade ? "checked" : ""} ${disabled}> ${esc(t.fwDowngrade)}</label></div>` : "";
+      flash = `<div style="margin-top:12px">${fblOpt}${dg}<button class="btn danger" data-act="fw_flash" ${d} ${disabled || (older && !sel.downgrade) ? "disabled" : ""}>${esc(t.fwFlash)}</button></div>`;
+    }
+    return `<h2>${esc(t.fwInstalled)}</h2>${inst}<h2 style="margin-top:16px">${esc(t.fwAvailable)}</h2>${up}${table}${flash}`;
+  }
+
   _render() {
     if (!this._hass) return;
     const t = this._t;
     const job = this._job;
-    const jobBanner = job ? `<div class="alert info"><span class="spin"></span> ${esc(t.job)}: ${esc(job.kind)} (${job.device === 0 ? t.master : `${t.slave} ${job.device}`})${job.progress != null ? ` ${Math.round(job.progress)}%` : ""}${job.message ? ` - ${esc(job.message)}` : ""}</div>` : "";
+    const jobBanner = job ? `<div class="alert info"><span class="spin"></span> ${esc(t.job)}: ${esc(job.kind)} (${job.device === 0 ? t.master : `${t.slave} ${job.device}`})${job.progress != null ? ` ${Math.round(job.progress)}%` : ""}${job.message ? ` - ${esc(t["prog_" + job.message] || job.message)}` : ""}</div>` : "";
     const notice = this._notice ? `<div class="alert ${this._notice.type}">${esc(this._notice.text)}</div>` : "";
     const body = this._view ? this._renderDetail() : this._renderOverview();
     this.shadowRoot.innerHTML = `<style>${STYLE}</style>
@@ -512,8 +657,8 @@ class FanMasterPanel extends HTMLElement {
     const key = this._key(eid, device);
     const disabled = this._busy.has(key) || this._job ? "disabled" : "";
     const err = this._errors[key] ? `<div class="alert">${esc(this._errors[key])}</div>` : "";
-    const tabs = ["info", "dtcs", "params"].map((id) => `<div class="tab ${this._tab === id ? "on" : ""}" data-act="tab" data-tab="${id}">${esc(t[id])}</div>`).join("");
-    const content = this._tab === "info" ? this._renderInfo(entry, device, key, disabled) : this._tab === "params" ? this._renderParams(eid, device, key, disabled) : this._renderDtcs(eid, device, key, disabled);
+    const tabs = ["info", "dtcs", "params", "firmware"].map((id) => `<div class="tab ${this._tab === id ? "on" : ""}" data-act="tab" data-tab="${id}">${esc(t[id])}</div>`).join("");
+    const content = this._tab === "info" ? this._renderInfo(entry, device, key, disabled) : this._tab === "params" ? this._renderParams(eid, device, key, disabled) : this._tab === "firmware" ? this._renderFirmware(eid, device, key, disabled) : this._renderDtcs(eid, device, key, disabled);
     return `<button class="btn flat" data-act="back">\u2190 ${esc(t.back)}</button>
       <div class="card"><h2>${esc(name)} <span class="sec">(${esc(entry.title)})</span>${this._spin(key)}</h2>
       <div class="tabs">${tabs}</div>${err}${content}</div>`;

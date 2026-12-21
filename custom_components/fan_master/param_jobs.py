@@ -495,6 +495,140 @@ async def _wait_for_application(session: DiagSession, device: int) -> UdsClient:
     raise FlashError(f"ECU did not return to application: {last}")
 
 
+async def _dataset_rejected(client: UdsClient) -> tuple[bool, bool]:
+    """(rejected, read_failed): DTC 0x000004 active in the device?"""
+    try:
+        dtcs = await client.read_dtcs()
+    except (DiagError, TimeoutError) as err:
+        _LOGGER.warning("Cannot read DTCs after parameter write: %s", err)
+        return False, True
+    rejected = any(
+        code & 0xFFFFFF == DTC_DATASET_UNPLAUSIBLE and status & DTC_TEST_FAILED
+        for code, status in dtcs
+    )
+    return rejected, False
+
+
+async def write_block_in_session(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    session: DiagSession,
+    device: int,
+    changes: dict[str, Any],
+    *,
+    source_layout: str | None = None,
+    backup_reason: str | None = "before_write",
+    progress_range: tuple[float, float] = (0.0, 100.0),
+    stage: str | None = None,
+) -> dict[str, Any]:
+    """Merge ``changes`` into the device parameters and download them.
+
+    Runs inside an already open diagnostic session (no new DiagManager job).
+    The block is always built with the layout the installed software expects.
+    ``source_layout`` is the layout ``changes`` are expressed in; they are
+    migrated to the target layout first when it differs. ``backup_reason=None``
+    skips the pre-write backup.
+    """
+    manager = get_diag_manager(hass)
+    client = session.client(device)
+    lo, hi = progress_range
+    manager.update_progress(lo, "params_read" if stage else "Read")
+    block = await _read_device_block(hass, client, device)
+    plan = await _plan(hass, block)
+    schema = plan.target_schema
+    if schema is None or plan.target_hash is None:
+        raise ParamValueError(
+            f"Software {block.appl_version} unknown - upload firmware file"
+        )
+    _SCHEMA_CACHE[(entry.entry_id, device)] = schema
+    if not plan.valid and block.schema is not None:
+        _LOGGER.warning("Parameter block of device %s invalid, rewriting", device)
+    base = dict(plan.values or schema.defaults())
+    migration = plan.report
+    eff_changes = dict(changes)
+    restore_report: MigrationReport | None = None
+    if source_layout and source_layout.lower() != plan.target_hash:
+        src = await hass.async_add_executor_job(
+            _load_schema, block.device_id, int(source_layout, 16), _user_dir(hass)
+        )
+        if src is None:
+            raise FlashError(f"unknown backup layout {source_layout}")
+        restore_report = migrate_values(src, changes, schema)
+        eff_changes = restore_report.values
+    merged = {**base, **eff_changes}
+    new_block = schema.build_block(merged)  # ParamValueError before any download
+    written: dict[str, Any] = {}
+    for name, value in eff_changes.items():
+        if (pdef := schema.param(name)) is not None:
+            written[name] = _json_value(effective_value(pdef, value))
+
+    filename: str | None = None
+    if backup_reason is not None:
+        stored_values = _parse(block)[0] if block.schema is not None else {}
+        filename = await _save_backup(
+            hass, entry, device, block, stored_values, backup_reason, plan.target_hash
+        )
+
+    async def _reconnect() -> UdsClient:
+        return await session.reconnect()
+
+    await download_part(
+        client,
+        address=PARAM_ADDRESS[block.device_id],
+        data=new_block,
+        progress=manager.update_progress,
+        is_master=device == 0,
+        reconnect=_reconnect,
+        progress_range=progress_range,
+        stage=stage,
+    )
+
+    manager.update_progress(hi, "verify" if stage else "Verify")
+    client = await _wait_for_application(session, device)
+    readback = await read_param_block(
+        client, PARAM_ADDRESS[block.device_id], len(new_block)
+    )
+    if readback != new_block:
+        raise FlashError("verify mismatch")
+    warnings: list[str] = []
+    rejected, read_failed = await _dataset_rejected(client)
+    if read_failed:
+        warnings.append("dtc_read_failed")
+    if rejected:
+        raise FlashError("device rejected parameter block (dataset unplausible)")
+    result: dict[str, Any] = {
+        "ok": True,
+        "accepted": True,
+        "backup": filename,
+        "written": written,
+        "target_layout": plan.target_hash,
+        "stored_layout": plan.stored_hash,
+        "warnings": warnings,
+    }
+    if migration is not None:
+        result["migration"] = migration.to_dict()
+    if restore_report is not None:
+        result["restore_migration"] = restore_report.to_dict()
+    return result
+
+
+def check_master_plausible(
+    entry: ConfigEntry, device: int, result: dict[str, Any]
+) -> None:
+    """Add the coordinator's dataset plausibility of the master to ``result``."""
+    coordinator = getattr(entry, "runtime_data", None)
+    if device != 0 or coordinator is None:
+        return
+    data = getattr(coordinator, "data", None)
+    if data is None:
+        return
+    plausible = bool(data.master.dataset_plausible)
+    result["master_dataset_plausible"] = plausible
+    if not plausible:
+        result["accepted"] = False
+        result.setdefault("warnings", []).append("master_dataset_not_plausible")
+
+
 async def async_write_params(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -513,92 +647,9 @@ async def async_write_params(
     coordinator = getattr(entry, "runtime_data", None)
 
     async def _job(session: DiagSession) -> dict[str, Any]:
-        client = session.client(device)
-        manager.update_progress(0, "Read")
-        block = await _read_device_block(hass, client, device)
-        plan = await _plan(hass, block)
-        schema = plan.target_schema
-        if schema is None or plan.target_hash is None:
-            raise ParamValueError(
-                f"Software {block.appl_version} unknown - upload firmware file"
-            )
-        _SCHEMA_CACHE[(entry.entry_id, device)] = schema
-        if not plan.valid and block.schema is not None:
-            _LOGGER.warning("Parameter block of device %s invalid, rewriting", device)
-        base = dict(plan.values or schema.defaults())
-        migration = plan.report
-        eff_changes = dict(changes)
-        restore_report: MigrationReport | None = None
-        if source_layout and source_layout.lower() != plan.target_hash:
-            src = await hass.async_add_executor_job(
-                _load_schema, block.device_id, int(source_layout, 16), _user_dir(hass)
-            )
-            if src is None:
-                raise FlashError(f"unknown backup layout {source_layout}")
-            restore_report = migrate_values(src, changes, schema)
-            eff_changes = restore_report.values
-        merged = {**base, **eff_changes}
-        new_block = schema.build_block(merged)  # ParamValueError before any download
-        written: dict[str, Any] = {}
-        for name, value in eff_changes.items():
-            if (pdef := schema.param(name)) is not None:
-                written[name] = _json_value(effective_value(pdef, value))
-
-        stored_values = _parse(block)[0] if block.schema is not None else {}
-        filename = await _save_backup(
-            hass, entry, device, block, stored_values, "before_write", plan.target_hash
+        return await write_block_in_session(
+            hass, entry, session, device, changes, source_layout=source_layout
         )
-
-        def _progress(pct: float, msg: str) -> None:
-            manager.update_progress(pct, msg)
-
-        async def _reconnect() -> UdsClient:
-            return await session.reconnect()
-
-        await download_part(
-            client,
-            address=PARAM_ADDRESS[block.device_id],
-            data=new_block,
-            progress=_progress,
-            is_master=device == 0,
-            reconnect=_reconnect,
-        )
-
-        manager.update_progress(100, "Verify")
-        client = await _wait_for_application(session, device)
-        readback = await read_param_block(
-            client, PARAM_ADDRESS[block.device_id], len(new_block)
-        )
-        if readback != new_block:
-            raise FlashError("verify mismatch")
-        warnings: list[str] = []
-        try:
-            dtcs = await client.read_dtcs()
-        except (DiagError, TimeoutError) as err:
-            _LOGGER.warning("Cannot read DTCs after parameter write: %s", err)
-            warnings.append("dtc_read_failed")
-        else:
-            if any(
-                code & 0xFFFFFF == DTC_DATASET_UNPLAUSIBLE and status & DTC_TEST_FAILED
-                for code, status in dtcs
-            ):
-                raise FlashError(
-                    "device rejected parameter block (dataset unplausible)"
-                )
-        result: dict[str, Any] = {
-            "ok": True,
-            "accepted": True,
-            "backup": filename,
-            "written": written,
-            "target_layout": plan.target_hash,
-            "stored_layout": plan.stored_hash,
-            "warnings": warnings,
-        }
-        if migration is not None:
-            result["migration"] = migration.to_dict()
-        if restore_report is not None:
-            result["restore_migration"] = restore_report.to_dict()
-        return result
 
     if device == 0 and coordinator is not None:
         coordinator.diag_paused = True
@@ -608,14 +659,7 @@ async def async_write_params(
         if coordinator is not None:
             coordinator.diag_paused = False
             await coordinator.async_request_refresh()
-    if device == 0 and coordinator is not None:
-        data = getattr(coordinator, "data", None)
-        if data is not None:
-            plausible = bool(data.master.dataset_plausible)
-            result["master_dataset_plausible"] = plausible
-            if not plausible:
-                result["accepted"] = False
-                result["warnings"].append("master_dataset_not_plausible")
+    check_master_plausible(entry, device, result)
     return result
 
 
@@ -656,6 +700,26 @@ async def _backup_device(
     target = await target_layout(hass, block.device_id, block.appl_version)
     values, _, _ = _parse(block)
     return await _save_backup(hass, entry, device, block, values, reason, target)
+
+
+async def _backup_device_values(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    session: DiagSession,
+    device: int,
+    reason: str,
+) -> tuple[str, dict[str, Any], str]:
+    """Back up the device block; returns (filename, values, stored layout hash)."""
+    block = await _read_device_block(hass, session.client(device), device)
+    if block.schema is None:
+        raise FlashError(
+            f"no parameter description for layout {block.layout_hash:08x}; "
+            "cannot back up parameters"
+        )
+    target = await target_layout(hass, block.device_id, block.appl_version)
+    values, _, _ = _parse(block)
+    name = await _save_backup(hass, entry, device, block, values, reason, target)
+    return name, values, f"{block.layout_hash:08x}"
 
 
 async def async_backup_params(

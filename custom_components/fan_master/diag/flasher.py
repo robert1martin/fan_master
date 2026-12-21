@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Literal
 
 from .transport import DiagError
 from .uds import UdsClient, UdsNegativeResponse, UdsTimeout
@@ -16,6 +17,14 @@ DID_APP_STATE = 0x0020
 APP_STATE_FBL = 1
 APP_STATE_APPL = 3
 ROUTINE_ERASE = bytes([0x01, 0x90])
+ROUTINE_VERIFY = bytes([0x01, 0x95])
+ADDR_FBL = 0x08000000
+ADDR_APPL = 0x08010000
+TRAILER_HEAD = bytes([0xBA, 0xBE, 0xF4, 0x12])
+TRAILER_TAIL = bytes([0x45, 0x41, 0x0B, 0xED])
+VERIFY_MAX_TICKS = 5
+FBL_PATCH_SLEEP = 5.0
+FBL_PATCH_WAIT_TICKS = 30
 SLAVE_P2 = 2.0
 FBL_P2_STAR = 10.0
 NRC_INCORRECT_LENGTH = 0x13
@@ -23,6 +32,7 @@ ERASE_MAX_STALL_TICKS = 10
 RECONNECT_ATTEMPTS = 10
 
 Progress = Callable[[float, str], None]
+Finalize = Literal["reset", "fbl_patch", "none"]
 
 
 class FlashError(DiagError):
@@ -39,6 +49,11 @@ async def read_app_state(client: UdsClient) -> int:
     if len(resp) < 4:
         raise FlashError(f"short app state response: {resp.hex(' ')}")
     return resp[3]
+
+
+def secureboot_trailer(checksum: int) -> bytes:
+    """12-byte SecureBoot trailer appended to FBL/APPL images."""
+    return TRAILER_HEAD + checksum.to_bytes(4, "big") + TRAILER_TAIL
 
 
 def build_chunks(data: bytes, block_len: int) -> list[bytes]:
@@ -160,6 +175,67 @@ async def _erase(client: UdsClient, progress: Progress) -> None:
         _LOGGER.debug("Erase stop failed (ignored): %s", err)
 
 
+async def _verify(client: UdsClient, address: int, progress: Progress) -> None:
+    """Run the image verification routine (0x0195) and finalise the flash."""
+    progress(0.0, "verify")
+    await client.request(
+        bytes([0x31, 0x01])
+        + ROUTINE_VERIFY
+        + bytes([0x05])
+        + address.to_bytes(4, "big")
+    )
+    ticks = 0
+    while True:
+        await _sleep(1.0)
+        try:
+            resp = await client.request(bytes([0x31, 0x03]) + ROUTINE_VERIFY)
+        except UdsTimeout:
+            resp = b""
+        if len(resp) >= 7:
+            status = resp[4]
+            result = int.from_bytes(resp[5:7], "big")
+            if status == 0x02 and result == 0xFFFF:
+                break
+            if result == 0x0000:
+                raise FlashError(f"verification failed: {resp.hex(' ')}")
+        ticks += 1
+        if ticks > VERIFY_MAX_TICKS:
+            raise FlashError("verification timed out")
+    progress(100.0, "verify")
+
+
+async def _wait_fbl_patch(
+    client: UdsClient,
+    is_master: bool,
+    reconnect: Callable[[], Awaitable[UdsClient]] | None,
+) -> UdsClient:
+    """Wait for the FBL patcher to finish and the new bootloader to answer."""
+    await _sleep(FBL_PATCH_SLEEP)
+    active = client
+    last: Exception | None = None
+    need_reconnect = is_master
+    for _ in range(FBL_PATCH_WAIT_TICKS):
+        try:
+            if need_reconnect:
+                if reconnect is None:
+                    raise FlashError("master requires a reconnect callback")
+                active = await reconnect()
+                need_reconnect = False
+            state = await read_app_state(active)
+        except FlashError:
+            raise
+        except DiagError as err:  # includes UdsTimeout / connection loss
+            last = err
+            if is_master and not isinstance(err, UdsTimeout):
+                need_reconnect = True
+            await _sleep(1.0)
+            continue
+        if state != APP_STATE_FBL:
+            raise FlashError(f"unexpected app state {state} after bootloader update")
+        return active
+    raise FlashError(f"ECU did not return after bootloader update: {last}")
+
+
 async def download_part(
     client: UdsClient,
     *,
@@ -169,19 +245,35 @@ async def download_part(
     is_master: bool,
     reconnect: Callable[[], Awaitable[UdsClient]] | None = None,
     verify_address: int | None = None,
-) -> None:
-    """Download ``data`` to flash ``address`` (parameter page, uncompressed).
+    finalize: Finalize = "reset",
+    progress_range: tuple[float, float] = (0.0, 100.0),
+    stage: str | None = None,
+) -> UdsClient:
+    """Download ``data`` to flash ``address`` (uncompressed).
 
     The caller owns the connection. For the master the connection drops when it
     reboots into the bootloader and ``reconnect`` must return a fresh client.
-    ``verify_address`` is reserved for the application verification routine.
+    Works when the ECU already is in the bootloader (state 1).
+    ``verify_address`` runs routine 0x0195 after TransferExit (FBL/APPL).
+    ``finalize``: "reset" = ECU reset; "fbl_patch" = no reset, wait for the
+    bootloader updater and return the client once the FBL answers again;
+    "none" = leave the ECU in the bootloader. Returns the active client.
     """
+    lo, hi = progress_range
+
+    def report(pct: float, legacy: str, key: str | None = None) -> None:
+        msg = f"{stage}_{key}" if stage and key else legacy
+        progress(lo + (hi - lo) * pct / 100.0, msg)
+
+    def erase_progress(pct: float, _msg: str) -> None:
+        report(pct, "Erase", "erase")
+
     if not is_master:
         client.p2 = max(client.p2, SLAVE_P2)
     client.p2_star = max(client.p2_star, FBL_P2_STAR if not is_master else 6.0)
     active = client
     try:
-        progress(0.0, "Bootloader")
+        report(0.0, "Bootloader", "bootloader")
         active = await _enter_bootloader(client, is_master, reconnect)
         if active is not client and not is_master:  # pragma: no cover
             raise FlashError("unexpected client change")
@@ -201,7 +293,7 @@ async def download_part(
             raise FlashError(f"bad RequestDownload response: {resp.hex(' ')}")
         block_len = int.from_bytes(resp[2 : 2 + length_format], "big")
 
-        await _erase(active, progress)
+        await _erase(active, erase_progress)
 
         chunks = build_chunks(data, block_len)
         bsc = 1
@@ -211,20 +303,38 @@ async def download_part(
             if len(resp) < 2 or resp[1] != bsc:
                 raise FlashError(f"bad TransferData response: {resp.hex(' ')}")
             sent += len(chunk)
-            progress(30.0 + 60.0 * sent / max(len(data), 1), "Transfer")
+            report(30.0 + 60.0 * sent / max(len(data), 1), "Transfer", "transfer")
             bsc = (bsc + 1) & 0xFF
 
-        await active.request(b"\x37")
-        # TODO: APPL verification routine via ``verify_address`` (not needed for params)
+        await active.request(b"7")
+        if verify_address is not None:
+            await _verify(
+                active,
+                verify_address,
+                lambda p, _m: report(90.0 + p / 20.0, "Verify", "verify"),
+            )
+            try:
+                await active.request(bytes([0x31, 0x02]) + ROUTINE_VERIFY)
+            except DiagError as err:
+                if finalize != "fbl_patch":
+                    raise
+                _LOGGER.debug("Verify stop dropped (FBL patcher started): %s", err)
 
-        await _sleep(2.0)
-        await active.stop_tester_present()
-        try:
-            await active.request(bytes([0x11, 0x01]))
-        except DiagError as err:
-            _LOGGER.debug("ECU reset connection error (tolerated): %s", err)
-        await _sleep(1.0)
-        progress(100.0, "Done")
+        if finalize == "fbl_patch":
+            await active.stop_tester_present()
+            report(95.0, "FBL patch", "patch")
+            active = await _wait_fbl_patch(active, is_master, reconnect)
+        elif finalize == "reset":
+            await _sleep(2.0)
+            await active.stop_tester_present()
+            report(97.0, "Reset", "reset")
+            try:
+                await active.request(bytes([0x11, 0x01]))
+            except DiagError as err:
+                _LOGGER.debug("ECU reset connection error (tolerated): %s", err)
+            await _sleep(1.0)
+        report(100.0, "Done", "done")
+        return active
     finally:
         await active.stop_tester_present()
         if active is not client:

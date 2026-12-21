@@ -16,8 +16,14 @@ from .const import DOMAIN
 from .coordinator import slave_name
 from .diag import DiagBusyError, DiagError, DiagSession, read_ecu_info
 from .diag.dtc_names import dtc_active, dtc_status_flags, dtc_text
+from .diag.heded import FirmwareFileError
 from .diag.params import ParamBlockError, ParamValueError
 from .diag_manager import get_diag_manager
+from .firmware_jobs import (
+    async_delete_firmware,
+    async_flash,
+    async_list_firmware,
+)
 from .param_jobs import (
     async_backup_all,
     async_backup_params,
@@ -226,7 +232,13 @@ async def _param_call(
         result = await call(entry)
     except DiagBusyError as err:
         connection.send_error(msg["id"], "busy", str(err))
-    except (DiagError, ParamValueError, ParamBlockError, TimeoutError) as err:
+    except (
+        DiagError,
+        ParamValueError,
+        ParamBlockError,
+        FirmwareFileError,
+        TimeoutError,
+    ) as err:
         connection.send_error(msg["id"], "diag_failed", f"{type(err).__name__}: {err}")
     else:
         connection.send_result(msg["id"], result)
@@ -357,6 +369,75 @@ async def ws_params_restore(
 
 
 @websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/firmware_list",
+        probatio.Optional("device_id"): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=0)
+        ),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_firmware_list(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """List stored firmware files."""
+    connection.send_result(
+        msg["id"], await async_list_firmware(hass, msg.get("device_id"))
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/firmware_delete",
+        probatio.Required("filename"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_firmware_delete(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete a stored firmware file."""
+    try:
+        await async_delete_firmware(hass, msg["filename"])
+    except FirmwareFileError as err:
+        connection.send_error(msg["id"], "diag_failed", str(err))
+        return
+    connection.send_result(msg["id"], {"deleted": True})
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/flash",
+        **_DEVICE_COMMAND,
+        probatio.Required("filename"): str,
+        probatio.Required("include_fbl"): bool,
+        probatio.Required("allow_downgrade"): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_flash(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Flash firmware (optionally with bootloader) and migrate parameters."""
+    await _param_call(
+        hass,
+        connection,
+        msg,
+        lambda e: async_flash(
+            hass,
+            e,
+            msg["device"],
+            msg["filename"],
+            include_fbl=msg["include_fbl"],
+            allow_downgrade=msg["allow_downgrade"],
+        ),
+    )
+
+
+@websocket_api.websocket_command(
     {probatio.Required("type"): "fan_master/diag/subscribe_jobs"}
 )
 @websocket_api.require_admin
@@ -392,5 +473,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_params_backup_all,
         ws_params_backups,
         ws_params_restore,
+        ws_firmware_list,
+        ws_firmware_delete,
+        ws_flash,
     ):
         websocket_api.async_register_command(hass, handler)

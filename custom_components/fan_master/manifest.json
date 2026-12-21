@@ -17,5 +17,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/robert1martin/fan_master/issues",
   "requirements": ["pymodbus>=3.10.0"],
-  "version": "2.1.0b7"
+  "version": "2.1.0b8"
 }

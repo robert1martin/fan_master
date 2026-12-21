@@ -14,7 +14,12 @@ sys.path.insert(
 )
 
 from diag import UdsTimeout, flasher
-from diag.flasher import FlashError, build_chunks, download_part
+from diag.flasher import (
+    FlashError,
+    build_chunks,
+    download_part,
+    secureboot_trailer,
+)
 
 
 class FakeClient:
@@ -27,6 +32,8 @@ class FakeClient:
         self.requests: list[bytes] = []
         self.app_state = app_state
         self.erase_polls = 0
+        self.verify_polls = 0
+        self.verify_result = 0xFFFF
 
     def start_tester_present(self) -> None:
         pass
@@ -47,13 +54,19 @@ class FakeClient:
             return bytes([0x50, pdu[1]])
         if sid == 0x34:
             return b"\x74\x20" + self.block_len.to_bytes(2, "big")
+        if pdu[:4] == b"\x31\x03\x01\x95":
+            self.verify_polls += 1
+            if self.verify_polls == 1:
+                return bytes([0x71, 0x03, 0x01, 0x95, 0x01, 0x00, 0x01])
+            res = self.verify_result
+            return bytes([0x71, 0x03, 0x01, 0x95, 0x02, res >> 8, res & 0xFF])
         if pdu[:2] == b"\x31\x03":
             self.erase_polls += 1
             if self.erase_polls == 1:
                 raise UdsTimeout("quirk")
             return bytes([0x71, 0x03, 0x01, 0x90, 0x02, 0xFF, 0xFF, 100])
         if sid == 0x31:
-            return bytes([0x71, pdu[1], 0x01, 0x90])
+            return bytes([0x71, pdu[1], pdu[2], pdu[3]])
         if sid == 0x36:
             return bytes([0x76, pdu[1]])
         if sid == 0x37:
@@ -137,3 +150,100 @@ def test_stays_in_application() -> None:
     with pytest.raises(FlashError, match="stayed in application"):
         _run(client, bytes(10))
     assert client.requests[1:3] == [b"\x10\x03", b"\x10\x02"]
+
+
+def _run_part(client: FakeClient, image: bytes, checksum: int, **kw: object) -> None:
+    data = image + secureboot_trailer(checksum)
+    asyncio.run(
+        download_part(
+            client,  # type: ignore[arg-type]
+            data=data,
+            progress=lambda p, m: None,
+            is_master=False,
+            **kw,  # type: ignore[arg-type]
+        )
+    )
+
+
+def test_secureboot_trailer() -> None:
+    assert (
+        secureboot_trailer(0x11223344).hex(" ") == "ba be f4 12 11 22 33 44 45 41 0b ed"
+    )
+
+
+def test_appl_download_sequence() -> None:
+    client = FakeClient(1023)
+    _run_part(
+        client,
+        bytes(range(256)) * 7 + bytes(208),
+        0x11223344,
+        address=0x08010000,
+        verify_address=0x08010000,
+        finalize="reset",
+    )  # 1792 + 208 = 2000
+    reqs = client.requests
+    data = bytes(range(256)) * 7 + bytes(208) + secureboot_trailer(0x11223344)
+    assert len(data) == 2012
+    assert reqs[3] == bytes.fromhex("34 00 34 08 01 00 00 00 07 dc")
+    transfers = [r for r in reqs if r[0] == 0x36]
+    assert [len(r) - 2 for r in transfers] == [1023, 989]
+    assert transfers[0][2:] + transfers[1][2:] == data
+    i = reqs.index(b"7")
+    assert reqs[i + 1] == bytes.fromhex("31 01 01 95 05 08 01 00 00")
+    assert reqs[i + 2] == reqs[i + 3] == bytes.fromhex("31 03 01 95")
+    assert reqs[i + 4] == bytes.fromhex("31 02 01 95")
+    assert reqs[i + 5] == b""
+    assert len(reqs) == i + 6
+
+
+def test_fbl_download_in_bootloader_no_reset() -> None:
+    client = FakeClient(1023, app_state=1)
+    _run_part(
+        client,
+        bytes(2000),
+        0xDEADBEEF,
+        address=0x08000000,
+        verify_address=0x08000000,
+        finalize="fbl_patch",
+    )
+    reqs = client.requests
+    assert bytes.fromhex("10 02") not in reqs and bytes.fromhex("10 03") not in reqs
+    i = reqs.index(b"7")
+    assert reqs[i + 1] == bytes.fromhex("31 01 01 95 05 08 00 00 00")
+    assert reqs[i + 4] == bytes.fromhex("31 02 01 95")
+    assert b"" not in reqs
+    assert reqs[i + 5] == bytes([0x22, 0x00, 0x20])
+    assert len(reqs) == i + 6
+
+
+def test_verify_failed() -> None:
+    client = FakeClient(1023)
+    client.verify_result = 0x0000
+    with pytest.raises(FlashError, match="verification failed"):
+        _run_part(
+            client,
+            bytes(10),
+            1,
+            address=0x08010000,
+            verify_address=0x08010000,
+        )
+    assert b"" not in client.requests
+
+
+def test_progress_range_and_stage() -> None:
+    client = FakeClient(1023)
+    events: list[tuple[float, str]] = []
+    asyncio.run(
+        download_part(
+            client,  # type: ignore[arg-type]
+            address=0x08010000,
+            data=bytes(100),
+            progress=lambda p, m: events.append((p, m)),
+            is_master=False,
+            progress_range=(45.0, 90.0),
+            stage="appl",
+        )
+    )
+    assert all(45.0 <= p <= 90.0 for p, _ in events)
+    assert events[-1] == (90.0, "appl_done")
+    assert any(m == "appl_transfer" for _, m in events)
