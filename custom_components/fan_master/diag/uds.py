@@ -180,6 +180,8 @@ async def read_ecu_info(client: UdsClient) -> EcuInfo:
             )
     if d := await _opt(client, 0x0001):
         info.hw_version = d.decode("ascii", errors="replace").strip("\x00 ")
+    # Serial number: u16 on the master, u32 on the fan controllers (OTP layout
+    # differs per project) - use the full length the device returns.
     if (d := await _opt(client, 0x0007)) and len(d) >= 2:
-        info.serial = int.from_bytes(d[:2], "big")
+        info.serial = int.from_bytes(d[:4], "big")
     return info

@@ -156,3 +156,19 @@ def test_frame_length_above_1023_roundtrip():
     frame = encode_frame(5, pdu)
     assert frame[1] == 0x14 and frame[2] == 0x01
     assert FrameDecoder().feed(frame) == [(5, pdu)]
+
+
+def test_serial_number_length_depends_on_device():
+    """Master returns a u16 serial, fan controllers a u32 serial."""
+
+    class Stub:
+        def __init__(self, serial: bytes) -> None:
+            self.serial = serial
+
+        async def read_did(self, did: int) -> bytes:
+            return {0x0007: self.serial, 0x0021: b"\x00\x09"}.get(did, b"\x00")
+
+    master = asyncio.run(read_ecu_info(Stub(b"\x00\x01")))
+    slave = asyncio.run(read_ecu_info(Stub(b"\x00\x01\x2c\x3a")))
+    assert master.serial == 1
+    assert slave.serial == 0x00012C3A
