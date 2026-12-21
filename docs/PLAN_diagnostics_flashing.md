@@ -61,61 +61,73 @@ Abbruch (Strom/Netz) → Teil bleibt `NOT_VERIFIED`, FBL startet die APPL nicht 
 - **Aktuelle Werte lesen:** `10 4F` (Development Session) + `23 44 <addr> <len>` (ReadMemoryByAddress)
   auf die Param-Adresse – funktioniert für Master und (geroutet) Slaves.
 
-## 2. Architektur in der Integration
+## 2. Architektur: Diagnose-Panel in der Integration (Entscheidung 2026-12-21)
+
+Keine HA-App, kein Options-Flow-Formular. Die Integration bringt ein eigenes **Seitenleisten-Panel**
+mit (Weboberfläche), das über die **WebSocket-API von HA** mit der Integration spricht.
+Login/Rechte über HA (Panel nur für Admins), funktioniert bei jeder Installationsart.
 
 ```
 custom_components/fan_master/
-  diag/
-    transport.py   # asyncio TCP-Client, Framing, CRC16, Subsystem-Routing, Reconnect
-    uds.py         # UDS-Client: request(), NRC/0x78-Handling, TesterPresent-Task, Sessions
-    flasher.py     # Ablauf 1.2 (APPL + PARAM), Fortschritt-Callback, Abbruch-Sicherheit
-    lzss.py        # Portierung LZSS.cs (248 Zeilen) – optional, Fallback unkomprimiert
-    heded.py       # .heded/.hedz parsen, Version/ECUId/Checksumme/ParamConfig
-    params.py      # ParamConfig → Schema; Block bauen/parsen (Header, LE-Encoding, CRC-32C)
-  diag_manager.py  # Exklusiver Zugriff (asyncio.Lock), pausiert Modbus-Polling während Flash
-  update.py        # UpdateEntity Master + je Slave
-  (config_flow.py) # Options-Flow-Schritt „Parameter“ (Master/Slave wählen → Formular)
+  diag/                 # pure asyncio, ohne HA-Abhängigkeit (Phase 1+2 fertig)
+    transport.py  uds.py  session.py  heded.py  params.py
+    flasher.py          # Phase 3/4: Download-Ablauf 1.2 (PARAM + APPL), Fortschritt-Callback
+    lzss.py             # Phase 5
+    dtc_names.py        # DTC-Klartexte aus den Firmware-Headern
+  diag_manager.py       # ein Job gleichzeitig, Job-Status + Fortschritt, Modbus-Pause, Backups
+  websocket.py          # WS-Befehle fan_master/diag/* (require_admin)
+  panel.py              # registriert Panel + statischen Pfad /fan_master_panel/
+  paramcfg/             # mitgelieferte ParamConfigs (ecu<ID>_<layouthash>.json)
+  frontend/
+    fan-master-panel.js # ein Web-Component-Bundle (LitElement aus HA-Frontend, kein Build-Schritt)
 ```
 
-- **Exklusivität:** Nur ein Diagnosevorgang gleichzeitig (ein Socket). Während Flash/Param-Download
-  Modbus-Schreibzugriffe sperren; Polling des betroffenen Slaves aussetzen, Entities „nicht verfügbar“.
-- **Verbindung:** Diagnose-TCP nur bei Bedarf öffnen und danach schließen, damit das PC-Tool nutzbar bleibt.
-- **Diagnose-Port:** in den Optionen einstellbar (Default 10000).
+### 2.1 WebSocket-API (alle `require_admin`)
+| Befehl | Zweck |
+|---|---|
+| `fan_master/diag/overview` | Einträge (Master) + Slaves mit Identifikation (aus Cache, optional `refresh`) |
+| `fan_master/diag/identify` | ECU-Info eines Geräts live lesen |
+| `fan_master/diag/dtcs` / `dtcs_clear` | Fehlerspeicher lesen (Klartext) / löschen |
+| `fan_master/diag/params_read` | Schema (Gruppen, Einheit, Min/Max, Doku) + aktuelle Werte + Defaults |
+| `fan_master/diag/params_write` | geänderte Werte → Job (Backup, Download, Reset, Zurücklesen) |
+| `fan_master/diag/params_backups` / `params_restore` | Backups auflisten / wiederherstellen |
+| `fan_master/diag/firmware_list` / `firmware_upload` | Firmware-Dateien verwalten (Upload per HTTP-View) |
+| `fan_master/diag/flash` | APPL-Update eines Geräts → Job |
+| `fan_master/diag/subscribe_jobs` | Live-Fortschritt aller Jobs (Event-Stream) |
 
-## 3. Benutzersicht in HA
+### 2.2 Job-Modell
+- `diag_manager` führt genau **einen** Diagnose-Job gleichzeitig aus (ein Socket); weitere werden abgelehnt
+  („Diagnose beschäftigt“) – first come, first serve, auch gegenüber dem PC-Tool.
+- Jobs laufen als HA-Hintergrund-Task, unabhängig davon ob das Panel offen ist; Fortschritt/Log
+  per WS-Subscription. Beim Entladen der Integration wird ein laufender Job sauber zu Ende geführt
+  oder (vor dem Löschen) abgebrochen.
+- Während eines Jobs am Master: Modbus-Polling pausiert, Entities „nicht verfügbar“.
+  Während eines Jobs an Slave N: Schreibzugriffe auf Slave N gesperrt.
+- Backups/Firmware unter `/config/fan_master/` (`backups/`, `firmware/`).
 
-### 3.1 Firmware-Update (Update-Plattform)
-- Update-Entity „Firmware“ am Master und an jedem Slave: installierte Version (Modbus), verfügbare Version.
-- Quelle der verfügbaren Firmware (Phase 1): Ordner `/config/fan_master_firmware/` mit `.heded`/`.hedz`.
-  Integration wählt pro ECUId die höchste APPL-Version.
-- Phase 2 (optional): Firmware als Assets an GitHub-Releases der Firmware-Repos, Download durch HA.
-- Installieren: Fortschritt in %, Release-Notes aus Version/Datum, Fehler als Persistent Notification.
-- Slaves nacheinander (nie parallel), Master zuletzt (Master-Reset unterbricht Funk zu allen Slaves).
+### 2.3 Oberfläche (Panel „Fan Master“ in der Seitenleiste)
+- **Übersicht:** Master + Slaves als Karten: Versionen, HW, Applikationsstatus, Verbindung, DTC-Anzahl.
+- **Gerät:** Tabs *Info* · *Fehlerspeicher* · *Parameter* · *Firmware*.
+- **Parameter:** gruppiert nach Name (`BSW.Supply`, `ASW.FAN.Regulator`, …), Eingabe je Typ (Zahl mit
+  Einheit/Grenzen, Schalter, Text), geänderte Felder markiert, „Auf Standard“, Diff-Ansicht vor dem
+  Schreiben, Fortschrittsdialog, Backup-Liste mit Wiederherstellen.
+- **Firmware:** Upload `.heded/.hedz`, Anzeige installiert/verfügbar, Flashen mit Fortschritt,
+  Sammel-Update aller Slaves (nacheinander, Master zuletzt).
+- Sprache folgt der HA-Spracheinstellung (de/en).
 
-### 3.2 Parameter
-- Options-Flow „Parameter bearbeiten“ → Gerät wählen (Master / Slave N) → HA liest aktuellen Block
-  (Fallback: Defaults) → Formular mit allen Parametern (Gruppen nach Name-Präfix, Min/Max/Einheit/Enum)
-  → „Übernehmen“ → Block bauen, Download (inkl. Reset), danach zurücklesen und vergleichen.
-- Zusätzlich Dienste: `fan_master.read_parameters` (gibt Werte zurück), `fan_master.write_parameters`
-  (Teilmenge ändern), `fan_master.reset_parameters` (Defaults) – für Automationen/Backup.
-- Sicherung: vor jedem Schreiben aktuellen Block als JSON unter `/config/fan_master_backup/` ablegen.
+Die bisherigen Aktionen `diagnostic_probe` / `read_parameters` bleiben als Lese-Aktionen für
+Automationen erhalten. Optional später zusätzlich Update-Entities, die auf dieselben Jobs zugreifen.
 
-### 3.3 Diagnose (Nebenprodukt)
-- DTCs lesen (`19 02 09`) als Attribute/Diagnose-Sensor, Button „Fehlerspeicher löschen“ (`14 FF FF FF`).
-- Zusätzliche DIDs: HW-Version (0x0001), Versorgungsspannung (0x0014), RTC-Batterie (0x0050).
+## 4. Phasen & Aufwand (aktualisiert)
 
-## 4. Phasen & Aufwand (Schätzung)
-
-| Phase | Inhalt | Aufwand |
+| Phase | Inhalt | Status |
 |---|---|---|
-| 1 | `transport.py` + `uds.py` + Tests gegen Mock; Live-Test: DIDs lesen am Master und einem Slave | 1–2 Tage |
-| 2 | `heded.py`, `params.py` inkl. CRC-32C; Unit-Tests: aus ParamConfig-Defaults gebauter Block ≙ Firmware-Erwartung; Block von Gerät lesen/parsen | 1–2 Tage |
-| 3 | `flasher.py` PARAM-Download Master + Slave, Options-Flow + Dienste, Backup | 2 Tage |
-| 4 | APPL-Flash (unkomprimiert), Update-Entities, Modbus-Pause, Recovery (Gerät im FBL erkennen und Update erneut anbieten) | 2–3 Tage |
-| 5 | LZSS-Portierung (schnellere Funk-Updates), DTC-Funktionen, Doku | 1–2 Tage |
-| 6 | Optional: `.hedz`-Export im Build, GitHub-Release-Quelle | 1 Tag |
-
-Gesamt ca. 8–12 Personentage. Jede Phase einzeln als Beta (`2.1.0bX`) testbar.
+| 1 | Transport + UDS + Lese-Aktion, live verifiziert (Master + Slaves per Funk) | ✔ 2.1.0b1 |
+| 2 | Firmware-Container + Parameterblock bauen/lesen, = Firmware-DefaultParam; live gelesen, CRC gültig | ✔ 2.1.0b3 |
+| 3a | Panel-Grundgerüst: Panel/Static/WS-API, `diag_manager` mit Jobs, Übersicht + Info + Fehlerspeicher | 2 Tage |
+| 3b | `flasher.py` PARAM-Download, Parameter-Editor im Panel, Backups/Restore; Live-Test an Slave 1 | 2–3 Tage |
+| 4 | APPL-Flash (unkomprimiert) + Firmware-Tab, Modbus-Pause, Recovery (Gerät im FBL) | 2–3 Tage |
+| 5 | LZSS, Sammel-Update, Feinschliff, Doku | 1–2 Tage |
 
 ## 5. Risiken & offene Punkte
 1. **Einzelner Diagnose-Socket:** PC-Tool und HA blockieren sich gegenseitig → HA öffnet die Verbindung nur für die Dauer eines Auftrags und schließt sie danach (Leerlauf-Timeout wenige Sekunden). First come, first serve: Ist der Port belegt (Verbindung abgewiesen), meldet HA „Diagnoseport belegt“ und versucht es nicht dauerhaft erneut. Innerhalb von HA serialisiert ein Lock alle Diagnoseaufträge.
@@ -126,6 +138,6 @@ Gesamt ca. 8–12 Personentage. Jede Phase einzeln als Beta (`2.1.0bX`) testbar.
 5. **Master-Flash** unterbricht Modbus und Funk für ~10–30 s; Slaves laufen autark weiter (Timeout 240 s).
 6. Noch nicht am Gerät verifiziert: exakte Bytes von 0x34-Format (LZSS-Flag `0x10`), Verify-Routine-Optionen, Verhalten von 0x23 über Funk (Blockgröße). → Phase 1 beginnt mit einem Live-Lese-Test.
 
-## 6. Vorgeschlagene nächste Schritte
-1. Phase 1 umsetzen und mit einem Testskript live gegen den Master prüfen (nur lesende Dienste – kein Risiko).
-2. Danach Phase 2–3 (Parameter) vor Phase 4 (Flashen), da geringeres Risiko und sofortiger Nutzen.
+## 6. Nächste Schritte
+1. Phase 3a: Panel-Grundgerüst (nur lesend) – Übersicht, Info, Fehlerspeicher.
+2. Phase 3b: Parameter schreiben über das Panel, erster Live-Test an Slave 1 mit unkritischem Parameter.
