@@ -1,6 +1,6 @@
 # fan_master
 
-[![Releases](https://img.shields.io/github/release/robert1martin/fan_master/all.svg?style=for-the-badge)](https://github.com/robert1martin/fan_master/releases)
+[![Releases](https://img.shields.io/github/v/release/robert1martin/fan_master?style=for-the-badge)](https://github.com/robert1martin/fan_master/releases)
 
 Home Assistant integration for the **Fan Master** (RFHC Master) and the fan controllers (slaves) connected to it.
 The integration polls the Fan Master over Modbus TCP (port 502) and needs no YAML configuration.
