@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import expected_ecu_id
-from .diag import DiagSession, UdsClient, read_ecu_info
+from .diag import DiagSession, UdsClient, lzss, read_ecu_info
 from .diag.flasher import (
     ADDR_APPL,
     ADDR_FBL,
@@ -113,6 +113,7 @@ async def async_flash(
     *,
     include_fbl: bool,
     allow_downgrade: bool,
+    use_lzss: bool = True,
 ) -> dict[str, Any]:
     """Flash (FBL +) APPL of ``device`` and migrate its parameters (one job)."""
     manager = get_diag_manager(hass)
@@ -134,6 +135,17 @@ async def async_flash(
     if appl.parameter_cfg:
         await register_param_config(hass, fw.ecu_id, appl.version, appl.parameter_cfg)
     new_layout = _new_layout(fw) or await target_layout(hass, fw.ecu_id, appl.version)
+
+    # Images (incl. SecureBoot trailer) as sent by the vendor tool; LZSS is
+    # computed up front in an executor (CPU bound, takes seconds).
+    fbl_data = fbl.data + secureboot_trailer(fbl.checksum) if fbl else b""
+    appl_data = appl.data + secureboot_trailer(appl.checksum)
+    fbl_lzss: bytes | None = None
+    appl_lzss: bytes | None = None
+    if use_lzss:
+        if include_fbl and fbl is not None:
+            fbl_lzss = await hass.async_add_executor_job(lzss.compress, fbl_data)
+        appl_lzss = await hass.async_add_executor_job(lzss.compress, appl_data)
 
     async def _job(session: DiagSession) -> dict[str, Any]:
         client = session.client(device)
@@ -184,7 +196,8 @@ async def async_flash(
             active = await download_part(
                 active,
                 address=ADDR_FBL,
-                data=fbl.data + secureboot_trailer(fbl.checksum),
+                data=fbl_data,
+                compressed=fbl_lzss,
                 progress=manager.update_progress,
                 is_master=is_master,
                 reconnect=_reconnect,
@@ -199,7 +212,8 @@ async def async_flash(
         await download_part(
             active,
             address=ADDR_APPL,
-            data=appl.data + secureboot_trailer(appl.checksum),
+            data=appl_data,
+            compressed=appl_lzss,
             progress=manager.update_progress,
             is_master=is_master,
             reconnect=_reconnect,

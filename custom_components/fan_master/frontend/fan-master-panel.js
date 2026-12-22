@@ -210,7 +210,28 @@ class FanMasterPanel extends HTMLElement {
   async _identifyAll(entryId) {
     const entry = this._entries.find((e) => e.entry_id === entryId);
     if (!entry) return;
-    for (const device of [0, ...entry.slaves.map((s) => s.id)]) await this._identify(entryId, device);
+    const devices = [0, ...entry.slaves.map((s) => s.id)];
+    for (const d of devices) { const k = this._key(entryId, d); this._busy.add(k); delete this._errors[k]; }
+    this._render();
+    try {
+      const res = await this._hass.callWS({ type: "fan_master/diag/identify_all", entry_id: entryId });
+      const ts = Date.now() / 1000;
+      for (const d of devices) {
+        const info = res[String(d)];
+        if (!info) continue;
+        if (info.error) { this._errors[this._key(entryId, d)] = `${this._t.failed}: ${info.error}`; continue; }
+        const ident = { info, timestamp: ts };
+        if (d === 0) entry.master.identification = ident;
+        else { const s = entry.slaves.find((x) => x.id === d); if (s) s.identification = ident; }
+      }
+    } catch (err) {
+      const text = this._errText(err);
+      for (const d of devices) this._errors[this._key(entryId, d)] = text;
+    } finally {
+      for (const d of devices) this._busy.delete(this._key(entryId, d));
+    }
+    this._render();
+    this._loadOverview();
   }
 
   async _readDtcs(entryId, device) {

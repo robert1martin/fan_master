@@ -248,8 +248,14 @@ async def download_part(
     finalize: Finalize = "reset",
     progress_range: tuple[float, float] = (0.0, 100.0),
     stage: str | None = None,
+    compressed: bytes | None = None,
 ) -> UdsClient:
-    """Download ``data`` to flash ``address`` (uncompressed).
+    """Download ``data`` to flash ``address``.
+
+    ``compressed`` = ``lzss.compress(data)`` (computed by the caller in an
+    executor): RequestDownload is tried with dataFormat 0x10 (size = uncompressed
+    length) and the compressed stream is transferred; if the ECU answers with a
+    negative response the download falls back to uncompressed (0x00).
 
     The caller owns the connection. For the master the connection drops when it
     reboots into the bootloader and ``reconnect`` must return a fresh client.
@@ -283,11 +289,20 @@ async def download_part(
         active.start_tester_present()
         await _write_system_time(active)
 
-        resp = await active.request(
-            bytes([0x34, 0x00, 0x34])
-            + address.to_bytes(4, "big")
-            + len(data).to_bytes(3, "big")
-        )
+        request_tail = address.to_bytes(4, "big") + len(data).to_bytes(3, "big")
+        stream = data
+        resp = b""
+        if compressed is not None:
+            try:
+                resp = await active.request(bytes([0x34, 0x10, 0x34]) + request_tail)
+                stream = compressed
+            except UdsNegativeResponse as err:
+                _LOGGER.info(
+                    "RequestDownload with LZSS rejected (%s), retrying uncompressed",
+                    err,
+                )
+        if stream is data:
+            resp = await active.request(bytes([0x34, 0x00, 0x34]) + request_tail)
         length_format = resp[1] >> 4 if len(resp) > 1 else 0
         if length_format == 0 or len(resp) < 2 + length_format:
             raise FlashError(f"bad RequestDownload response: {resp.hex(' ')}")
@@ -295,7 +310,7 @@ async def download_part(
 
         await _erase(active, erase_progress)
 
-        chunks = build_chunks(data, block_len)
+        chunks = build_chunks(stream, block_len)
         bsc = 1
         sent = 0
         for chunk in chunks:
@@ -303,7 +318,7 @@ async def download_part(
             if len(resp) < 2 or resp[1] != bsc:
                 raise FlashError(f"bad TransferData response: {resp.hex(' ')}")
             sent += len(chunk)
-            report(30.0 + 60.0 * sent / max(len(data), 1), "Transfer", "transfer")
+            report(30.0 + 60.0 * sent / max(len(stream), 1), "Transfer", "transfer")
             bsc = (bsc + 1) & 0xFF
 
         await active.request(b"7")

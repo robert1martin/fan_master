@@ -200,6 +200,50 @@ async def ws_identify(
 
 
 @websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/identify_all",
+        probatio.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_identify_all(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Identify the master and all known slaves in one diagnostic job."""
+    entry = _entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown or unloaded entry")
+        return
+    manager = get_diag_manager(hass)
+    devices = [0, *sorted(entry.runtime_data.known_slaves)]
+
+    async def _job(session: DiagSession) -> dict[int, dict[str, Any]]:
+        results: dict[int, dict[str, Any]] = {}
+        total = len(devices)
+        for index, device in enumerate(devices, start=1):
+            manager.update_progress(100.0 * (index - 1) / total, f"{index}/{total}")
+            try:
+                info = await _identify(session, device)
+            except (DiagError, TimeoutError) as err:
+                results[device] = {"error": f"{type(err).__name__}: {err}"}
+            else:
+                manager.cache_identification(entry.entry_id, device, info)
+                results[device] = info
+        manager.update_progress(100.0, f"{total}/{total}")
+        return results
+
+    try:
+        results = await manager.run(entry, _job, kind="identify_all", device=0)
+    except DiagBusyError as err:
+        connection.send_error(msg["id"], "busy", str(err))
+    except (DiagError, TimeoutError) as err:
+        connection.send_error(msg["id"], "diag_failed", f"{type(err).__name__}: {err}")
+    else:
+        connection.send_result(msg["id"], {str(k): v for k, v in results.items()})
+
+
+@websocket_api.websocket_command(
     {probatio.Required("type"): "fan_master/diag/dtcs", **_DEVICE_COMMAND}
 )
 @websocket_api.require_admin
@@ -467,6 +511,7 @@ def ws_firmware_source_status(
         probatio.Required("filename"): str,
         probatio.Required("include_fbl"): bool,
         probatio.Required("allow_downgrade"): bool,
+        probatio.Optional("use_lzss", default=True): bool,
     }
 )
 @websocket_api.require_admin
@@ -486,6 +531,7 @@ async def ws_flash(
             msg["filename"],
             include_fbl=msg["include_fbl"],
             allow_downgrade=msg["allow_downgrade"],
+            use_lzss=msg["use_lzss"],
         ),
     )
 
@@ -516,6 +562,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     for handler in (
         ws_overview,
         ws_identify,
+        ws_identify_all,
         ws_dtcs,
         ws_dtcs_clear,
         ws_subscribe_jobs,
