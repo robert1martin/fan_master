@@ -172,6 +172,13 @@
       "rssi_last": { "name": "Signalstärke" },
       "rssi_filtered": { "name": "Signalstärke (gefiltert)" },
       "lqi": { "name": "Verbindungsqualität" },
+      "link_last_contact": { "name": "Letzter Funkkontakt" },
+      "link_timeouts": { "name": "Funk-Ausfälle" },
+      "link_key_mismatch_max": { "name": "Unbestätigte Steuernachrichten (max.)" },
+      "link_stat_received": { "name": "Empfangene Statusmeldungen" },
+      "link_ctrl_sent": { "name": "Gesendete Steuernachrichten" },
+      "link_freq_offset_master": { "name": "Frequenzabweichung (am Master)" },
+      "link_freq_offset_slave": { "name": "Frequenzabweichung (am Lüfter-Controller)" },
       "sw_version": { "name": "Softwareversion" }
     },
     "switch": {

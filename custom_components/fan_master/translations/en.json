@@ -172,6 +172,13 @@
       "rssi_last": { "name": "Signal strength" },
       "rssi_filtered": { "name": "Signal strength (filtered)" },
       "lqi": { "name": "Link quality" },
+      "link_last_contact": { "name": "Last radio contact" },
+      "link_timeouts": { "name": "Radio timeouts" },
+      "link_key_mismatch_max": { "name": "Unconfirmed control messages (max)" },
+      "link_stat_received": { "name": "Status messages received" },
+      "link_ctrl_sent": { "name": "Control messages sent" },
+      "link_freq_offset_master": { "name": "Frequency offset (at master)" },
+      "link_freq_offset_slave": { "name": "Frequency offset (at fan controller)" },
       "sw_version": { "name": "Software version" }
     },
     "switch": {

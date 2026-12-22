@@ -96,6 +96,20 @@ class MasterData:
 
 
 @dataclass(frozen=True, slots=True)
+class SlaveLink:
+    """Radio link statistics of a slave (master firmware >= 0.10.0)."""
+
+    seconds_since_stat: int | None
+    stat_received: int
+    ctrl_sent: int
+    key_mismatch: int
+    key_mismatch_max: int
+    timeouts: int
+    freq_offset_at_master_khz: float
+    freq_offset_at_slave_khz: float
+
+
+@dataclass(frozen=True, slots=True)
 class SlaveData:
     """All data read from one slave."""
 
@@ -120,6 +134,7 @@ class SlaveData:
     fan_speed: int | None
     active_mode: int | None
     window_open: bool
+    link: SlaveLink | None = None
 
 
 def coded_slave_ids(coding_mask: int) -> list[int]:
@@ -234,6 +249,24 @@ def parse_slave(regs: list[int]) -> SlaveData:
         fan_speed=None if fan_speed == _UNSET_U16 else fan_speed,
         active_mode=active_mode if active_mode < len(ACTIVE_MODES) else None,
         window_open=bool(regs[49]),
+        link=parse_slave_link(regs, sw_version is not None),
+    )
+
+
+def parse_slave_link(regs: list[int], online: bool) -> SlaveLink | None:
+    """Parse the link statistics in registers 8..17 (all zero on old master SW)."""
+    if not any(regs[8:18]):
+        return None
+    seconds = regs[8]
+    return SlaveLink(
+        seconds_since_stat=None if seconds == _UNSET_U16 else seconds,
+        stat_received=(regs[9] << 16) | regs[10],
+        ctrl_sent=(regs[11] << 16) | regs[12],
+        key_mismatch=regs[13] & 0xFF,
+        key_mismatch_max=regs[14],
+        timeouts=regs[15],
+        freq_offset_at_master_khz=_int16(regs[16]) / 10,
+        freq_offset_at_slave_khz=_int16(regs[17]) / 10,
     )
 
 

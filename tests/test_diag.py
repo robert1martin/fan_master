@@ -185,3 +185,4 @@ def test_firmware_list_is_filtered_per_ecu(tmp_path):
         (tmp_path / name).write_bytes(b"x")
     assert [f["ecu_id"] for f in list_store(tmp_path, 11)] == [11]
     assert [f["ecu_id"] for f in list_store(tmp_path, 9)] == [9]
+

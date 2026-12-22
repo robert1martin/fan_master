@@ -15,6 +15,7 @@ from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfTemperature,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -41,6 +42,19 @@ class FanMasterSlaveSensorDescription(SensorEntityDescription):
     value_fn: Callable[[SlaveData], str | float | int | None]
     available_fn: Callable[[SlaveData], bool] = lambda _: True
     available_on_timeout: bool = False
+    # Link statistics registers exist from master firmware 0.10.0 on
+    requires_link_stats: bool = False
+
+
+LINK_STATS_MIN_MASTER_VERSION = (0, 10, 0)
+
+
+def _master_has_link_stats(coordinator: FanMasterCoordinator) -> bool:
+    try:
+        version = tuple(int(x) for x in coordinator.data.master.appl_version.split("."))
+    except (AttributeError, ValueError):
+        return False
+    return version >= LINK_STATS_MIN_MASTER_VERSION
 
 
 MASTER_SENSORS: tuple[FanMasterSensorDescription, ...] = (
@@ -179,6 +193,84 @@ SLAVE_SENSORS: tuple[FanMasterSlaveSensorDescription, ...] = (
         value_fn=lambda data: data.lqi,
     ),
     FanMasterSlaveSensorDescription(
+        key="link_last_contact",
+        translation_key="link_last_contact",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: data.link.seconds_since_stat if data.link else None,
+    ),
+    FanMasterSlaveSensorDescription(
+        key="link_timeouts",
+        translation_key="link_timeouts",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: data.link.timeouts if data.link else None,
+    ),
+    FanMasterSlaveSensorDescription(
+        key="link_key_mismatch_max",
+        translation_key="link_key_mismatch_max",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: data.link.key_mismatch_max if data.link else None,
+    ),
+    FanMasterSlaveSensorDescription(
+        key="link_stat_received",
+        translation_key="link_stat_received",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: data.link.stat_received if data.link else None,
+    ),
+    FanMasterSlaveSensorDescription(
+        key="link_ctrl_sent",
+        translation_key="link_ctrl_sent",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: data.link.ctrl_sent if data.link else None,
+    ),
+    FanMasterSlaveSensorDescription(
+        key="link_freq_offset_master",
+        translation_key="link_freq_offset_master",
+        native_unit_of_measurement="kHz",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: (
+            data.link.freq_offset_at_master_khz if data.link else None
+        ),
+    ),
+    FanMasterSlaveSensorDescription(
+        key="link_freq_offset_slave",
+        translation_key="link_freq_offset_slave",
+        native_unit_of_measurement="kHz",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        available_on_timeout=True,
+        requires_link_stats=True,
+        value_fn=lambda data: data.link.freq_offset_at_slave_khz if data.link else None,
+    ),
+    FanMasterSlaveSensorDescription(
         key="sw_version",
         translation_key="sw_version",
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -204,6 +296,8 @@ async def async_setup_entry(
         lambda coordinator, slave_id: (
             FanMasterSlaveSensor(coordinator, slave_id, description)
             for description in SLAVE_SENSORS
+            if not description.requires_link_stats
+            or _master_has_link_stats(coordinator)
         ),
     )
 
