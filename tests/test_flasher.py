@@ -247,3 +247,31 @@ def test_progress_range_and_stage() -> None:
     assert all(45.0 <= p <= 90.0 for p, _ in events)
     assert events[-1] == (90.0, "appl_done")
     assert any(m == "appl_transfer" for _, m in events)
+
+
+def test_transfer_block_retries_after_timeout() -> None:
+    """A lost TransferData request is repeated with the same block counter."""
+
+    class Stub:
+        def __init__(self) -> None:
+            self.sent: list[bytes] = []
+
+        async def request(self, pdu: bytes) -> bytes:
+            self.sent.append(pdu)
+            if len(self.sent) < 3:
+                raise UdsTimeout("lost")
+            return bytes([0x76, pdu[1]])
+
+    stub = Stub()
+    resp = asyncio.run(flasher._transfer_block(stub, 5, b"\x01\x02"))
+    assert resp == b"\x76\x05"
+    assert stub.sent == [b"\x36\x05\x01\x02"] * 3
+
+
+def test_transfer_block_gives_up() -> None:
+    class Stub:
+        async def request(self, pdu: bytes) -> bytes:
+            raise UdsTimeout("lost")
+
+    with pytest.raises(UdsTimeout):
+        asyncio.run(flasher._transfer_block(Stub(), 1, b"x"))

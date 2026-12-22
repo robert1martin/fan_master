@@ -56,6 +56,32 @@ def secureboot_trailer(checksum: int) -> bytes:
     return TRAILER_HEAD + checksum.to_bytes(4, "big") + TRAILER_TAIL
 
 
+TRANSFER_RETRIES = 3
+
+
+async def _transfer_block(client: UdsClient, bsc: int, chunk: bytes) -> bytes:
+    """Send one TransferData block; repeat it (same counter) after a timeout.
+
+    The master already repeats every radio frame; this covers a request that was
+    lost completely. If the bootloader did receive the block and only the answer
+    got lost, it rejects the repetition (NRC 0x73) and the transfer must be
+    restarted - nothing worse than without the retry.
+    """
+    for attempt in range(TRANSFER_RETRIES + 1):
+        try:
+            return await client.request(bytes([0x36, bsc]) + chunk)
+        except UdsTimeout:
+            if attempt == TRANSFER_RETRIES:
+                raise
+            _LOGGER.warning(
+                "TransferData block %d timed out, retry %d/%d",
+                bsc,
+                attempt + 1,
+                TRANSFER_RETRIES,
+            )
+    raise AssertionError("unreachable")
+
+
 def build_chunks(data: bytes, block_len: int) -> list[bytes]:
     """Replicate the vendor tool: a final (possibly empty) short chunk is sent."""
     if block_len <= 0:
@@ -314,7 +340,7 @@ async def download_part(
         bsc = 1
         sent = 0
         for chunk in chunks:
-            resp = await active.request(bytes([0x36, bsc]) + chunk)
+            resp = await _transfer_block(active, bsc, chunk)
             if len(resp) < 2 or resp[1] != bsc:
                 raise FlashError(f"bad TransferData response: {resp.hex(' ')}")
             sent += len(chunk)
