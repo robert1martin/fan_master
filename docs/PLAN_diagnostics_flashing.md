@@ -1,6 +1,6 @@
 # Implementierungsplan: Parametrieren & Flashen über Home Assistant
 
-Status: Phasen 1–4 umgesetzt und live verifiziert (Release 2.1.0, 2026-12-21). Offen: Phase 5.
+Status: Phasen 1–4 live verifiziert (2.1.0), Phase 5 in 2.2.0.
 Keine Firmware-Änderung erforderlich.
 
 ## 1. Technische Grundlagen (Analyse-Ergebnis)
@@ -127,7 +127,7 @@ Automationen erhalten. Optional später zusätzlich Update-Entities, die auf die
 | 3a | Panel-Grundgerüst: Übersicht, Info, Fehlerspeicher | ✔ 2.1.0b4 |
 | 3b | Parameter schreiben, Editor, Backups, Layout-Migration; live an Slave 1 | ✔ 2.1.0b5–b7 |
 | 4 | Firmware-Upload, APPL- und FBL-Flash; live: Slave 1 und Master, je APPL sowie FBL+APPL | ✔ 2.1.0b8–b10 |
-| 5 | LZSS, Sammel-Update (APPL), optional Update-Entities, Feinschliff | offen |
+| 5 | LZSS, Identifizieren in einem Job, Sammel-Update (APPL), Update-Entities, Gitea-Firmwarequelle | 2.2.0b1–b2 |
 
 ## 5. Risiken & offene Punkte
 1. **Einzelner Diagnose-Socket:** PC-Tool und HA blockieren sich gegenseitig → HA öffnet die Verbindung nur für die Dauer eines Auftrags und schließt sie danach (Leerlauf-Timeout wenige Sekunden). First come, first serve: Ist der Port belegt (Verbindung abgewiesen), meldet HA „Diagnoseport belegt“ und versucht es nicht dauerhaft erneut. Innerhalb von HA serialisiert ein Lock alle Diagnoseaufträge.

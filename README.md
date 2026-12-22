@@ -33,6 +33,7 @@ anymore). Remove the old entry (a repair issue points to it) and add the Fan Mas
 | --- | --- | --- |
 | Polling interval | 10 s | 5 to 300 seconds |
 | Diagnostic port | 10000 | TCP port of the diagnostic interface (panel, parameters, firmware) |
+| Firmware source | – | Optional private Gitea server per device type (URL, repository, branch, path, access token) |
 
 ## Entities
 
@@ -43,6 +44,8 @@ Per fan controller: climate (off / auto / heat / cool / fan only = boost, room t
 operating mode select, boost level, sensors for supply (also unfiltered), return, room temperature,
 humidity, dew point, fan speed and fan 1 to 11 RPM, active mode, signal strength, link quality, software
 version, binary sensors for window, DTC, sleep and connection, and a debug mode switch.
+Every device also has a **firmware update entity** (application only) that offers the newest stored
+firmware file.
 Diagnostic and rarely used entities (second RSSI, LQI, fans 3 to 11, debug) are disabled by default.
 
 ## Diagnostics panel
@@ -68,7 +71,14 @@ The sidebar entry **Fan Master** (administrators only) talks to the devices over
 * **Firmware:** upload `.heded`/`.hedz` files (stored slim, without debug data, under
   `/config/fan_master/firmware/`), only files matching the device type are offered. Flashing updates the
   application and optionally the bootloader, verifies the versions afterwards and migrates/rewrites the
-  parameters if required.
+  parameters if required. Images are LZSS-compressed like in the PC tool.
+* **Fetch from Git:** if a firmware source is configured in the options, *Fetch latest firmware from Git*
+  downloads the newest `.heded` of the configured branch (highest `_v<version>_<date>` file name) and
+  imports it. Server URL, repository and token are stored only in the local config entry (they are not part
+  of this repository, are masked in errors and redacted in diagnostics; note that Home Assistant backups
+  contain the config entries – use a read-only token).
+* **Update all fan controllers:** flashes the application of all (outdated) fan controllers one after the
+  other; offline controllers are skipped. The bootloader is never updated in bulk.
 
 Read-only actions for automations: `fan_master.diagnostic_probe` and `fan_master.read_parameters`.
 
@@ -88,5 +98,3 @@ Read-only actions for automations: `fan_master.diagnostic_probe` and `fan_master
   reported as unavailable.
 * The Fan Master allows at most 4 concurrent Modbus TCP connections.
 * The devices have no temperature setpoint, so the climate entity does not offer a target temperature.
-* Firmware is transferred uncompressed (radio updates of fan controllers take a little longer than with
-  the PC tool).

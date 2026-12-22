@@ -31,6 +31,47 @@ def compare_versions(new: str | None, installed: str | None) -> str:
     return "newer" if a > b else "older" if a < b else "same"
 
 
+def newest_firmware(files: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the stored file with the highest APPL version (build breaks ties)."""
+    candidates = [f for f in files if version_tuple(f.get("appl_version"))]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda f: (version_tuple(f["appl_version"]), f.get("appl_build") or ""),
+    )
+
+
+def plan_bulk_targets(
+    slaves: list[dict[str, Any]], file_version: str | None, only_outdated: bool
+) -> list[dict[str, Any]]:
+    """Decide per fan controller whether a bulk update touches it.
+
+    ``slaves``: dicts with ``id``, ``sw_version`` (Modbus, may be None) and
+    ``comm_timeout``. Returns one dict per slave (sorted by id) with ``id``,
+    ``installed``, ``action`` ("update" | "skip") and ``reason`` for skips
+    ("offline" | "up_to_date" | "newer_installed").
+    """
+    plan: list[dict[str, Any]] = []
+    for slave in sorted(slaves, key=lambda s: s["id"]):
+        installed = slave.get("sw_version")
+        item: dict[str, Any] = {
+            "id": slave["id"],
+            "installed": installed,
+            "action": "update",
+            "reason": None,
+        }
+        cmp = compare_versions(file_version, installed)
+        if slave.get("comm_timeout"):
+            item.update(action="skip", reason="offline")
+        elif cmp == "older":
+            item.update(action="skip", reason="newer_installed")
+        elif only_outdated and cmp == "same":
+            item.update(action="skip", reason="up_to_date")
+        plan.append(item)
+    return plan
+
+
 def valid_filename(filename: str) -> bool:
     return (
         Path(filename).name == filename

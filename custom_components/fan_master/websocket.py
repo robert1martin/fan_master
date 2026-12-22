@@ -22,6 +22,7 @@ from .diag_manager import get_diag_manager
 from .firmware_jobs import (
     async_delete_firmware,
     async_flash,
+    async_flash_all_slaves,
     async_list_firmware,
 )
 from .firmware_source import (
@@ -537,6 +538,35 @@ async def ws_flash(
 
 
 @websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "fan_master/diag/flash_all_slaves",
+        probatio.Required("entry_id"): str,
+        probatio.Required("filename"): str,
+        probatio.Optional("only_outdated", default=True): bool,
+        probatio.Optional("use_lzss", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_flash_all_slaves(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Flash the application of all fan controllers (bootloader is never touched)."""
+    await _param_call(
+        hass,
+        connection,
+        msg,
+        lambda e: async_flash_all_slaves(
+            hass,
+            e,
+            msg["filename"],
+            only_outdated=msg["only_outdated"],
+            use_lzss=msg["use_lzss"],
+        ),
+    )
+
+
+@websocket_api.websocket_command(
     {probatio.Required("type"): "fan_master/diag/subscribe_jobs"}
 )
 @websocket_api.require_admin
@@ -578,5 +608,6 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_firmware_fetch,
         ws_firmware_source_status,
         ws_flash,
+        ws_flash_all_slaves,
     ):
         websocket_api.async_register_command(hass, handler)

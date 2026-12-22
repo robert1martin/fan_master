@@ -29,6 +29,9 @@ const TEXTS = {
     confirmMig: "Layout migration is active: the whole parameter block is rewritten in the new layout.", unknownLayout: "unknown",
     firmware: "Firmware", fwInstalled: "Installed", fwUpload: "Upload firmware file", fwUploading: "Uploading...", fwUploaded: "Firmware file imported:",
     fwAvailable: "Available firmware files", fwNone: "No firmware files for this device type.", fwNewer: "newer", fwSame: "same", fwOlder: "older", fwUnknownCmp: "?",
+    bulkBtn: "Update all fan controllers", bulkTitle: "Update all fan controllers", bulkFile: "Firmware", bulkOnlyOutdated: "Only outdated", bulkNoFw: "No fan controller firmware stored. Upload one on the firmware tab of a fan controller.",
+    bulkNote: "The bootloader is not updated by the bulk update.", bulkWillUpdate: "Will be updated", bulkSkipOffline: "offline", bulkSkipUpToDate: "already up to date", bulkSkipNewer: "newer version installed", bulkStart: "Start update", bulkCancel: "Close",
+    bulkConfirm: "Update {n} fan controller(s) to application {v}? Parameters are backed up first and migrated if needed. This takes several minutes per device.", bulkNothing: "No fan controller needs an update.", bulkProgress: "Fan controller", bulkResult: "Result", bulkOk: "updated", bulkErr: "failed", bulkSkipped: "skipped", bulkDone: "Bulk update finished.", slaveCol: "Fan controller",
     fwFlash: "Flash", fwDelete: "Delete", fwConfirmDelete: "Delete this firmware file?", fwSelect: "Select", fwSelected: "selected", fwWithFbl: "Also flash bootloader",
     fwFblWarn: "Attention: The device must not lose power during the bootloader update. If this goes wrong, the device can only be rescued via USB with the PC tool. The application is always flashed as well.",
     fwDowngrade: "Allow downgrade", fwFlashDone: "Firmware flashed.", fwParams: "Parameters", fwParamsUnchanged: "unchanged", fwParamsMigrated: "migrated to the new layout", fwParamsRewritten: "rewritten",
@@ -69,6 +72,9 @@ const TEXTS = {
     confirmMig: "Layout-Migration aktiv: Der gesamte Parameterblock wird im neuen Layout neu geschrieben.", unknownLayout: "unbekannt",
     firmware: "Firmware", fwInstalled: "Installiert", fwUpload: "Firmware-Datei hochladen", fwUploading: "Lade hoch...", fwUploaded: "Firmware-Datei importiert:",
     fwAvailable: "Verf\u00fcgbare Firmware-Dateien", fwNone: "Keine Firmware-Dateien f\u00fcr diesen Ger\u00e4tetyp.", fwNewer: "neuer", fwSame: "gleich", fwOlder: "\u00e4lter", fwUnknownCmp: "?",
+    bulkBtn: "Alle L\u00fcfter-Controller aktualisieren", bulkTitle: "Alle L\u00fcfter-Controller aktualisieren", bulkFile: "Firmware", bulkOnlyOutdated: "Nur veraltete", bulkNoFw: "Keine L\u00fcfter-Controller-Firmware gespeichert. Auf dem Firmware-Tab eines L\u00fcfter-Controllers hochladen.",
+    bulkNote: "Der Bootloader wird beim Sammel-Update nicht aktualisiert.", bulkWillUpdate: "Wird aktualisiert", bulkSkipOffline: "offline", bulkSkipUpToDate: "bereits aktuell", bulkSkipNewer: "neuere Version installiert", bulkStart: "Update starten", bulkCancel: "Schlie\u00dfen",
+    bulkConfirm: "{n} L\u00fcfter-Controller auf Applikation {v} aktualisieren? Vorher wird ein Parameter-Backup erstellt, die Parameter werden bei Bedarf migriert. Das dauert mehrere Minuten pro Ger\u00e4t.", bulkNothing: "Kein L\u00fcfter-Controller muss aktualisiert werden.", bulkProgress: "L\u00fcfter-Controller", bulkResult: "Ergebnis", bulkOk: "aktualisiert", bulkErr: "fehlgeschlagen", bulkSkipped: "\u00fcbersprungen", bulkDone: "Sammel-Update abgeschlossen.", slaveCol: "L\u00fcfter-Controller",
     fwFlash: "Flashen", fwDelete: "L\u00f6schen", fwConfirmDelete: "Diese Firmware-Datei l\u00f6schen?", fwSelect: "Ausw\u00e4hlen", fwSelected: "ausgew\u00e4hlt", fwWithFbl: "Bootloader mitflashen",
     fwFblWarn: "Achtung: W\u00e4hrend des Bootloader-Updates darf die Stromversorgung des Ger\u00e4ts nicht unterbrochen werden. Bei einem Fehler in diesem Moment ist das Ger\u00e4t nur noch \u00fcber USB mit dem PC-Tool zu retten. Die Applikation wird dabei immer mitgeflasht.",
     fwDowngrade: "Downgrade erlauben", fwFlashDone: "Firmware geflasht.", fwParams: "Parameter", fwParamsUnchanged: "unver\u00e4ndert", fwParamsMigrated: "ins neue Layout migriert", fwParamsRewritten: "neu geschrieben",
@@ -148,6 +154,7 @@ class FanMasterPanel extends HTMLElement {
     this._fw = {};           // key -> list of firmware summaries
     this._fwSel = {};        // key -> {filename, withFbl, downgrade}
     this._uploading = false;
+    this._bulk = {};         // entry_id -> {files, filename, onlyOutdated, running, result}
     this._fetching = false;
     this._fwSrc = {};        // entry_id -> {master, slave} configured flags
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
@@ -279,6 +286,9 @@ class FanMasterPanel extends HTMLElement {
     else if (act === "fw_delete") this._fwDelete(entry, dev, el.dataset.file);
     else if (act === "fw_flash") this._fwFlash(entry, dev);
     else if (act === "fw_git") this._fwGitFetch(entry, dev);
+    else if (act === "bulk_open") this._bulkOpen(entry);
+    else if (act === "bulk_close") { delete this._bulk[entry]; this._render(); }
+    else if (act === "bulk_start") this._bulkStart(entry);
   }
 
   // -- parameters ---------------------------------------------------------
@@ -543,7 +553,73 @@ class FanMasterPanel extends HTMLElement {
     this._fwSel[key] = { filename: file, withFbl: !!f.fbl_version && f.fbl_version !== info?.fbl_version, downgrade: false };
     this._render();
   }
+  async _bulkOpen(eid) {
+    this._bulk[eid] = { files: null, filename: null, onlyOutdated: true, running: false, result: null };
+    this._render();
+    try {
+      const files = await this._hass.callWS({ type: "fan_master/diag/firmware_list", device: 1 });
+      this._bulk[eid].files = files; this._bulk[eid].filename = files[0]?.filename || null;
+    } catch (err) { this._notice = { type: "error", text: this._errText(err) }; delete this._bulk[eid]; }
+    this._render();
+  }
+  _bulkPlan(entry, b) {
+    const f = (b.files || []).find((x) => x.filename === b.filename);
+    return entry.slaves.map((s) => {
+      const cmp = f ? this._verCmp(f.appl_version, s.sw_version) : "unknown";
+      let reason = null;
+      if (s.comm_timeout) reason = "offline"; else if (cmp === "older") reason = "newer"; else if (b.onlyOutdated && cmp === "same") reason = "uptodate";
+      return { s, reason };
+    });
+  }
+  _onBulkInput(e) {
+    const el = e.target; const eid = el?.dataset?.bulkEntry; const b = eid && this._bulk[eid]; if (!b) return false;
+    if (el.dataset.bulk === "file") b.filename = el.value; else if (el.dataset.bulk === "outdated") b.onlyOutdated = el.checked;
+    this._render(); return true;
+  }
+  async _bulkStart(eid) {
+    const t = this._t; const b = this._bulk[eid]; const entry = this._entries.find((e) => e.entry_id === eid); if (!b || !entry) return;
+    const f = b.files.find((x) => x.filename === b.filename); if (!f) return;
+    const n = this._bulkPlan(entry, b).filter((p) => !p.reason).length; if (!n) return;
+    if (!confirm(t.bulkConfirm.replace("{n}", n).replace("{v}", f.appl_version) + "\n\n" + t.bulkNote)) return;
+    b.running = true; b.result = null; this._notice = null; this._render();
+    try { b.result = await this._hass.callWS({ type: "fan_master/diag/flash_all_slaves", entry_id: eid, filename: b.filename, only_outdated: b.onlyOutdated }); this._notice = { type: "success", text: t.bulkDone }; }
+    catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    b.running = false; this._render(); this._loadOverview();
+  }
+  _renderBulk(entry) {
+    const t = this._t; const b = this._bulk[entry.entry_id]; if (!b) return "";
+    const eid = esc(entry.entry_id); const dis = b.running || this._job ? "disabled" : "";
+    let body = `<h2>${esc(t.bulkTitle)}</h2><p class="sec">${esc(t.bulkNote)}</p>`;
+    if (!b.files) return `<div class="card" style="margin-top:12px">${body}<span class="spin"></span></div>`;
+    if (!b.files.length) return `<div class="card" style="margin-top:12px">${body}<p class="sec">${esc(t.bulkNoFw)}</p><button class="btn flat" data-act="bulk_close" data-entry="${eid}">${esc(t.bulkCancel)}</button></div>`;
+    const bld = (v) => (v ? new Date(v).toLocaleString(this._hass.language) : "-");
+    const opts = b.files.map((f) => `<option value="${esc(f.filename)}" ${f.filename === b.filename ? "selected" : ""}>${esc(f.appl_version)} (${esc(bld(f.appl_build))})</option>`).join("");
+    const plan = this._bulkPlan(entry, b); const n = plan.filter((p) => !p.reason).length;
+    const reasonText = { offline: t.bulkSkipOffline, uptodate: t.bulkSkipUpToDate, newer: t.bulkSkipNewer };
+    const reasonMap = { offline: "offline", up_to_date: "uptodate", newer_installed: "newer" };
+    const res = b.result?.results || {};
+    const rows = plan.map(({ s, reason }) => {
+      const r = res[String(s.id)];
+      let cell;
+      if (r) {
+        const pm = { unchanged: t.fwParamsUnchanged, migrated: t.fwParamsMigrated, rewritten: t.fwParamsRewritten }[r.params] || r.params || "";
+        const warn = [r.accepted === false ? "dataset" : "", ...(r.warnings || [])].filter(Boolean).join(", ");
+        if (r.status === "ok") cell = `<span class="ok">${esc(t.bulkOk)}</span> ${esc(r.appl_version || "")} \u2022 ${esc(t.fwParams)}: ${esc(pm)}${warn ? ` <span class="err">(${esc(warn)})</span>` : ""}`;
+        else if (r.status === "error") cell = `<span class="err">${esc(t.bulkErr)}: ${esc(r.error)}</span>`;
+        else cell = `<span class="sec">${esc(t.bulkSkipped)}: ${esc(reasonText[reasonMap[r.reason]] || r.reason || "")}</span>`;
+      } else cell = reason ? `<span class="sec">${esc(t.bulkSkipped)}: ${esc(reasonText[reason])}</span>` : `<span class="ok">${esc(t.bulkWillUpdate)}</span>`;
+      return `<tr><td>${esc(s.name)} <span class="sec">(${s.id})</span></td><td>${esc(s.sw_version || "-")}</td><td>${cell}</td></tr>`;
+    }).join("");
+    body += `<div><label>${esc(t.bulkFile)}: <select data-bulk="file" data-bulk-entry="${eid}" ${dis}>${opts}</select></label>
+      <label style="margin-left:12px"><input type="checkbox" data-bulk="outdated" data-bulk-entry="${eid}" ${b.onlyOutdated ? "checked" : ""} ${dis}> ${esc(t.bulkOnlyOutdated)}</label></div>
+      <table><tr><th>${esc(t.slaveCol)}</th><th>${esc(t.appl)}</th><th>${esc(t.bulkResult)}</th></tr>${rows}</table>
+      ${n ? "" : `<p class="sec">${esc(t.bulkNothing)}</p>`}
+      <div style="margin-top:12px"><button class="btn danger" data-act="bulk_start" data-entry="${eid}" ${dis} ${n ? "" : "disabled"}>${esc(t.bulkStart)}</button>
+      <button class="btn flat" data-act="bulk_close" data-entry="${eid}" ${b.running ? "disabled" : ""}>${esc(t.bulkCancel)}</button>${b.running ? ' <span class="spin"></span>' : ""}</div>`;
+    return `<div class="card" style="margin-top:12px">${body}</div>`;
+  }
   _onFwInput(e) {
+    if (this._onBulkInput(e)) return;
     const el = e.target; if (!el?.dataset?.fw || !this._view) return;
     const { entry_id: eid, device } = this._view; const key = this._key(eid, device);
     if (el.dataset.fw === "upload") { const f = el.files?.[0]; el.value = ""; if (f) this._fwUpload(f, eid, device); return; }
@@ -654,7 +730,7 @@ class FanMasterPanel extends HTMLElement {
     if (!this._hass) return;
     const t = this._t;
     const job = this._job;
-    const jobBanner = job ? `<div class="alert info"><span class="spin"></span> ${esc(t.job)}: ${esc(job.kind)} (${job.device === 0 ? t.master : `${t.slave} ${job.device}`})${job.progress != null ? ` ${Math.round(job.progress)}%` : ""}${job.message ? ` - ${esc(t["prog_" + job.message] || job.message)}` : ""}</div>` : "";
+    const jobBanner = job ? `<div class="alert info"><span class="spin"></span> ${esc(t.job)}: ${job.bulk ? `${esc(t.bulkProgress)} ${job.bulk.index}/${job.bulk.total}: ${esc(job.bulk.name)}` : `${esc(job.kind)} (${job.device === 0 ? t.master : `${t.slave} ${job.device}`})`}${job.progress != null ? ` ${Math.round(job.progress)}%` : ""}${job.message ? ` - ${esc(t["prog_" + job.message] || job.message)}` : ""}</div>` : "";
     const notice = this._notice ? `<div class="alert ${this._notice.type}">${esc(this._notice.text)}</div>` : "";
     const body = this._view ? this._renderDetail() : this._renderOverview();
     const stale = this._backendVersion && PANEL_VERSION && this._backendVersion !== PANEL_VERSION
@@ -690,10 +766,11 @@ class FanMasterPanel extends HTMLElement {
       return `<div class="card"><h2>Fan Master ${esc(e.title)}</h2>
         <div class="sec">${esc(t.host)}: ${esc(e.host)} \u2022 ${esc(t.fw)}: ${esc(m.appl_version)} (FBL ${esc(m.fbl_version)}) \u2022 ${esc(t.dataset)}: ${m.dataset_plausible ? t.yes : t.no}</div>
         <button class="btn" data-act="identify_all" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job ? "disabled" : ""}>${esc(t.identifyAll)}</button>
-        <button class="btn flat" data-act="backup_all" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job ? "disabled" : ""}>${esc(t.backupAll)}</button>${this._busy.has(e.entry_id + ":all") ? ' <span class="spin"></span>' : ""}
+        <button class="btn flat" data-act="backup_all" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job ? "disabled" : ""}>${esc(t.backupAll)}</button>
+        <button class="btn flat" data-act="bulk_open" data-entry="${esc(e.entry_id)}" ${anyBusy || this._job || this._bulk[e.entry_id] ? "disabled" : ""}>${esc(t.bulkBtn)}</button>${this._busy.has(e.entry_id + ":all") ? ' <span class="spin"></span>' : ""}
         ${this._backupAllRes[e.entry_id] ? (r = this._backupAllRes[e.entry_id], `<div class="${r.failed.length ? "err" : "ok"} sec">${esc(t.backupAllRes)}: ${r.ok} ${esc(t.okN)}${r.failed.length ? `, ${r.failed.length} ${esc(t.failedN)}: ${esc(r.failed.join("; "))}` : ""}</div>`) : ""}
         <div class="grid" style="margin-top:12px">${card(0, t.master, m.appl_version || "", true, m.dtc, "", m.identification)}${slaves}</div>
-        ${this._errors[mkey] ? "" : ""}</div>`;
+        ${this._errors[mkey] ? "" : ""}</div>${this._renderBulk(e)}`;
     }).join("");
   }
 

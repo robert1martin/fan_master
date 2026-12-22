@@ -8,9 +8,18 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import expected_ecu_id
-from .diag import DiagSession, UdsClient, lzss, read_ecu_info
+from .const import DOMAIN, ECU_ID_SLAVE, expected_ecu_id
+from .coordinator import slave_name
+from .diag import (
+    DiagBusyError,
+    DiagError,
+    DiagSession,
+    UdsClient,
+    lzss,
+    read_ecu_info,
+)
 from .diag.flasher import (
     ADDR_APPL,
     ADDR_FBL,
@@ -22,6 +31,7 @@ from .diag.fwstore import (
     compare_versions,
     import_bytes,
     list_store,
+    plan_bulk_targets,
     summary_of,
     valid_filename,
 )
@@ -48,6 +58,9 @@ PROGRESS_APPL_AFTER_FBL = (45.0, 90.0)
 PROGRESS_APPL_ONLY = (0.0, 90.0)
 PROGRESS_PARAMS = (90.0, 100.0)
 
+SIGNAL_FIRMWARE_CHANGED = "fan_master_firmware_changed"
+_BULK_KEY = f"{DOMAIN}_bulk_running"
+
 
 def _store(hass: HomeAssistant) -> Path:
     return Path(hass.config.path(*FIRMWARE_DIR_NAME))
@@ -64,6 +77,7 @@ async def async_import_firmware(
     assert appl is not None
     if appl.parameter_cfg:
         await register_param_config(hass, fw.ecu_id, appl.version, appl.parameter_cfg)
+    async_dispatcher_send(hass, SIGNAL_FIRMWARE_CHANGED)
     return summary_of(fw, name)
 
 
@@ -86,6 +100,7 @@ async def async_delete_firmware(hass: HomeAssistant, filename: str) -> None:
         path.unlink()
 
     await hass.async_add_executor_job(_delete)
+    async_dispatcher_send(hass, SIGNAL_FIRMWARE_CHANGED)
 
 
 def _load(hass: HomeAssistant, filename: str) -> Any:
@@ -114,6 +129,7 @@ async def async_flash(
     include_fbl: bool,
     allow_downgrade: bool,
     use_lzss: bool = True,
+    job_extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Flash (FBL +) APPL of ``device`` and migrate its parameters (one job)."""
     manager = get_diag_manager(hass)
@@ -286,10 +302,103 @@ async def async_flash(
     if is_master and coordinator is not None:
         coordinator.diag_paused = True
     try:
-        result = await manager.run(entry, _job, kind="flash", device=device)
+        result = await manager.run(
+            entry, _job, kind="flash", device=device, extra=job_extra
+        )
     finally:
         if coordinator is not None and is_master:
             coordinator.diag_paused = False
             await coordinator.async_request_refresh()
     check_master_plausible(entry, device, result)
     return result
+
+
+async def async_flash_all_slaves(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    filename: str,
+    *,
+    only_outdated: bool = True,
+    use_lzss: bool = True,
+) -> dict[str, Any]:
+    """Flash the APPL (never the bootloader) of all fan controllers, one by one."""
+    if hass.data.get(_BULK_KEY):
+        raise DiagBusyError("a bulk update is already running")
+    fw: FirmwareFile = await _load(hass, filename)
+    if fw.ecu_id != ECU_ID_SLAVE:
+        raise FirmwareFileError(
+            f"firmware is for ECU {fw.ecu_id} ({fw.ecu_name}), "
+            f"fan controllers require ECU {ECU_ID_SLAVE}"
+        )
+    appl = fw.appl
+    if appl is None:
+        raise FirmwareFileError("firmware contains no APPL part")
+    coordinator = entry.runtime_data
+    slaves = [
+        {
+            "id": sid,
+            "sw_version": s.sw_version if s else None,
+            "comm_timeout": s.comm_timeout if s else True,
+        }
+        for sid in sorted(coordinator.known_slaves)
+        for s in (coordinator.data.slaves.get(sid),)
+    ]
+    plan = plan_bulk_targets(slaves, appl.version, only_outdated)
+    targets = [p["id"] for p in plan if p["action"] == "update"]
+    results: dict[str, dict[str, Any]] = {
+        str(p["id"]): {
+            "status": "skipped",
+            "reason": p["reason"],
+            "installed": p["installed"],
+        }
+        for p in plan
+        if p["action"] == "skip"
+    }
+    hass.data[_BULK_KEY] = True
+    try:
+        for index, device in enumerate(targets, start=1):
+            extra = {
+                "bulk": {
+                    "index": index,
+                    "total": len(targets),
+                    "device": device,
+                    "name": slave_name(coordinator.data.master, device),
+                }
+            }
+            try:
+                res = await async_flash(
+                    hass,
+                    entry,
+                    device,
+                    filename,
+                    include_fbl=False,
+                    allow_downgrade=False,
+                    use_lzss=use_lzss,
+                    job_extra=extra,
+                )
+            except (DiagError, FirmwareFileError, TimeoutError) as err:
+                _LOGGER.warning(
+                    "Bulk update of fan controller %s failed: %s", device, err
+                )
+                results[str(device)] = {
+                    "status": "error",
+                    "error": f"{type(err).__name__}: {err}",
+                }
+                if isinstance(err, DiagBusyError) and index == 1:
+                    raise
+            else:
+                results[str(device)] = {
+                    "status": "ok",
+                    "appl_version": res.get("appl_version"),
+                    "params": res.get("params"),
+                    "accepted": res.get("accepted", True),
+                    "warnings": res.get("warnings", []),
+                    "backup": res.get("backup"),
+                }
+    finally:
+        hass.data.pop(_BULK_KEY, None)
+    await coordinator.async_request_refresh()
+    return {
+        "appl_version": appl.version,
+        "results": dict(sorted(results.items(), key=lambda kv: int(kv[0]))),
+    }

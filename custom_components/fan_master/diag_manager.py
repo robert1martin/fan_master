@@ -83,6 +83,7 @@ class DiagManager:
         *,
         kind: str,
         device: int,
+        extra: dict[str, Any] | None = None,
     ) -> T:
         """Run ``func`` in an open session; raises DiagBusyError if busy."""
         host = entry.data[CONF_HOST]
@@ -100,6 +101,7 @@ class DiagManager:
                 "state": "running",
                 "progress": None,
                 "message": None,
+                **(extra or {}),
             }
             self._notify()
             try:
