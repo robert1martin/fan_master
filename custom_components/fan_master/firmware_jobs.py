@@ -62,6 +62,18 @@ SIGNAL_FIRMWARE_CHANGED = "fan_master_firmware_changed"
 _BULK_KEY = f"{DOMAIN}_bulk_running"
 
 
+class BootloaderMismatchError(FlashError):
+    """The firmware file carries a different bootloader than the device has."""
+
+    def __init__(self, installed: str | None, file: str | None) -> None:
+        self.installed = installed
+        self.file = file
+        super().__init__(
+            f"bootloader {installed} differs from file {file} - "
+            "flash individually incl. bootloader"
+        )
+
+
 def _store(hass: HomeAssistant) -> Path:
     return Path(hass.config.path(*FIRMWARE_DIR_NAME))
 
@@ -112,6 +124,11 @@ def _load(hass: HomeAssistant, filename: str) -> Any:
     return hass.async_add_executor_job(load_firmware, path)
 
 
+async def async_load_firmware_file(hass: HomeAssistant, filename: str) -> FirmwareFile:
+    """Load a stored firmware file (raises FirmwareFileError)."""
+    return await _load(hass, filename)
+
+
 def _new_layout(fw: FirmwareFile) -> str | None:
     cfg = fw.appl.parameter_cfg if fw.appl else None
     if not cfg:
@@ -130,8 +147,14 @@ async def async_flash(
     allow_downgrade: bool,
     use_lzss: bool = True,
     job_extra: dict[str, Any] | None = None,
+    require_matching_fbl: bool = False,
 ) -> dict[str, Any]:
-    """Flash (FBL +) APPL of ``device`` and migrate its parameters (one job)."""
+    """Flash (FBL +) APPL of ``device`` and migrate its parameters (one job).
+
+    ``require_matching_fbl``: refuse (BootloaderMismatchError, before any
+    download) to flash the application alone if the file contains a bootloader
+    whose version differs from the installed one.
+    """
     manager = get_diag_manager(hass)
     coordinator = getattr(entry, "runtime_data", None)
     fw: FirmwareFile = await _load(hass, filename)
@@ -195,6 +218,14 @@ async def async_flash(
                 f"downgrade of bootloader {info.fbl_version} -> {fbl.version} "
                 "not allowed"
             )
+
+        if (
+            fbl is not None
+            and not include_fbl
+            and require_matching_fbl
+            and info.fbl_version != fbl.version
+        ):
+            raise BootloaderMismatchError(info.fbl_version, fbl.version)
 
         # 2. backup of the current parameters (only possible with a running APPL)
         backup_name: str | None = None
@@ -334,22 +365,30 @@ async def async_flash_all_slaves(
     if appl is None:
         raise FirmwareFileError("firmware contains no APPL part")
     coordinator = entry.runtime_data
-    slaves = [
-        {
-            "id": sid,
-            "sw_version": s.sw_version if s else None,
-            "comm_timeout": s.comm_timeout if s else True,
-        }
-        for sid in sorted(coordinator.known_slaves)
-        for s in (coordinator.data.slaves.get(sid),)
-    ]
-    plan = plan_bulk_targets(slaves, appl.version, only_outdated)
+    manager = get_diag_manager(hass)
+    fbl_file = fw.parts.get("FBL")
+    slaves = []
+    for sid in sorted(coordinator.known_slaves):
+        s = coordinator.data.slaves.get(sid)
+        cached = manager.cached_identification(entry.entry_id, sid)
+        slaves.append(
+            {
+                "id": sid,
+                "sw_version": s.sw_version if s else None,
+                "comm_timeout": s.comm_timeout if s else True,
+                "fbl_version": ((cached or {}).get("info") or {}).get("fbl_version"),
+            }
+        )
+    plan = plan_bulk_targets(
+        slaves, appl.version, only_outdated, fbl_file.version if fbl_file else None
+    )
     targets = [p["id"] for p in plan if p["action"] == "update"]
     results: dict[str, dict[str, Any]] = {
         str(p["id"]): {
             "status": "skipped",
             "reason": p["reason"],
             "installed": p["installed"],
+            "fbl_version": p["fbl_version"],
         }
         for p in plan
         if p["action"] == "skip"
@@ -375,7 +414,20 @@ async def async_flash_all_slaves(
                     allow_downgrade=False,
                     use_lzss=use_lzss,
                     job_extra=extra,
+                    require_matching_fbl=True,
                 )
+            except BootloaderMismatchError as err:
+                _LOGGER.info(
+                    "Bulk update of fan controller %s skipped: %s", device, err
+                )
+                results[str(device)] = {
+                    "status": "skipped",
+                    "reason": "bootloader_differs",
+                    "installed": coordinator.data.slaves[device].sw_version
+                    if device in coordinator.data.slaves
+                    else None,
+                    "fbl_version": err.installed,
+                }
             except (DiagError, FirmwareFileError, TimeoutError) as err:
                 _LOGGER.warning(
                     "Bulk update of fan controller %s failed: %s", device, err

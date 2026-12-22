@@ -16,6 +16,7 @@ from .const import DOMAIN, expected_ecu_id
 from .coordinator import slave_name
 from .diag import DiagBusyError, DiagError, DiagSession, read_ecu_info
 from .diag.dtc_names import dtc_active, dtc_status_flags, dtc_text
+from .diag.fwstore import plan_bulk_targets
 from .diag.heded import FirmwareFileError
 from .diag.params import ParamBlockError, ParamValueError
 from .diag_manager import get_diag_manager
@@ -24,6 +25,7 @@ from .firmware_jobs import (
     async_flash,
     async_flash_all_slaves,
     async_list_firmware,
+    async_load_firmware_file,
 )
 from .firmware_source import (
     FirmwareSourceError,
@@ -539,6 +541,88 @@ async def ws_flash(
 
 @websocket_api.websocket_command(
     {
+        probatio.Required("type"): "fan_master/diag/flash_all_slaves_plan",
+        probatio.Required("entry_id"): str,
+        probatio.Required("filename"): str,
+        probatio.Optional("only_outdated", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_flash_all_slaves_plan(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Read the bootloader versions of all online slaves and plan the bulk update."""
+    entry = _entry(hass, msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Unknown or unloaded entry")
+        return
+    try:
+        fw = await async_load_firmware_file(hass, msg["filename"])
+    except FirmwareFileError as err:
+        connection.send_error(msg["id"], "firmware_error", str(err))
+        return
+    if fw.appl is None or fw.ecu_id != expected_ecu_id(1):
+        connection.send_error(msg["id"], "firmware_error", "not a fan controller file")
+        return
+    fbl_file = fw.parts.get("FBL")
+    manager = get_diag_manager(hass)
+    coordinator = entry.runtime_data
+    slaves: list[dict[str, Any]] = []
+    for sid in sorted(coordinator.known_slaves):
+        s = coordinator.data.slaves.get(sid)
+        slaves.append(
+            {
+                "id": sid,
+                "sw_version": s.sw_version if s else None,
+                "comm_timeout": s.comm_timeout if s else True,
+                "fbl_version": None,
+            }
+        )
+    notes: dict[int, str] = {}
+
+    async def _job(session: DiagSession) -> None:
+        online = [x for x in slaves if not x["comm_timeout"]]
+        total = len(online)
+        for index, slave in enumerate(online, start=1):
+            manager.update_progress(100.0 * (index - 1) / total, f"{index}/{total}")
+            try:
+                info = await _identify(session, slave["id"])
+            except (DiagError, TimeoutError) as err:
+                notes[slave["id"]] = f"{type(err).__name__}: {err}"
+            else:
+                manager.cache_identification(entry.entry_id, slave["id"], info)
+                slave["fbl_version"] = info.get("fbl_version")
+        manager.update_progress(100.0, f"{total}/{total}")
+
+    try:
+        await manager.run(entry, _job, kind="identify_all", device=0)
+    except DiagBusyError as err:
+        connection.send_error(msg["id"], "busy", str(err))
+        return
+    except (DiagError, TimeoutError) as err:
+        connection.send_error(msg["id"], "diag_failed", f"{type(err).__name__}: {err}")
+        return
+    plan = plan_bulk_targets(
+        slaves,
+        fw.appl.version,
+        msg["only_outdated"],
+        fbl_file.version if fbl_file else None,
+    )
+    for item in plan:
+        item["note"] = notes.get(item["id"])
+    connection.send_result(
+        msg["id"],
+        {
+            "appl_version": fw.appl.version,
+            "fbl_version": fbl_file.version if fbl_file else None,
+            "plan": plan,
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
         probatio.Required("type"): "fan_master/diag/flash_all_slaves",
         probatio.Required("entry_id"): str,
         probatio.Required("filename"): str,
@@ -609,5 +693,6 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_firmware_source_status,
         ws_flash,
         ws_flash_all_slaves,
+        ws_flash_all_slaves_plan,
     ):
         websocket_api.async_register_command(hass, handler)

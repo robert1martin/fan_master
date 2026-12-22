@@ -50,3 +50,39 @@ def test_newest_firmware() -> None:
     ]
     assert newest_firmware(files)["appl_version"] == "1.10.0"
     assert newest_firmware([]) is None
+
+
+def _fbl_slaves() -> list[dict]:
+    return [
+        {"id": 1, "sw_version": "1.1.0", "comm_timeout": False, "fbl_version": "1.0.0"},
+        {"id": 2, "sw_version": "1.1.0", "comm_timeout": False, "fbl_version": "1.1.0"},
+        {"id": 3, "sw_version": "1.1.0", "comm_timeout": False, "fbl_version": None},
+        {"id": 4, "sw_version": "1.1.0", "comm_timeout": False},
+        {"id": 5, "sw_version": "1.1.0", "comm_timeout": True, "fbl_version": "0.9.0"},
+    ]
+
+
+def test_plan_skips_slaves_with_other_bootloader() -> None:
+    plan = plan_bulk_targets(_fbl_slaves(), "1.2.0", True, "1.1.0")
+    got = {p["id"]: (p["action"], p["reason"]) for p in plan}
+    assert got == {
+        1: ("skip", "bootloader_differs"),  # older bootloader installed
+        2: ("update", None),  # same bootloader
+        3: ("update", None),  # unknown, re-checked by the flash job
+        4: ("update", None),
+        5: ("skip", "offline"),
+    }
+    assert plan[0]["fbl_version"] == "1.0.0"
+
+
+def test_plan_newer_installed_bootloader_also_skipped() -> None:
+    slaves = [
+        {"id": 1, "sw_version": "1.1.0", "comm_timeout": False, "fbl_version": "2.0.0"}
+    ]
+    plan = plan_bulk_targets(slaves, "1.2.0", True, "1.1.0")
+    assert plan[0]["reason"] == "bootloader_differs"
+
+
+def test_plan_without_file_bootloader_ignores_installed_one() -> None:
+    plan = plan_bulk_targets(_fbl_slaves(), "1.2.0", True, None)
+    assert [p["action"] for p in plan] == ["update"] * 4 + ["skip"]

@@ -222,6 +222,9 @@
     "invalid_config_entry": {
       "message": "Der ausgewählte Eintrag ist kein Fan Master."
     },
+    "bootloader_mismatch": {
+      "message": "Der Bootloader {installed} im Gerät weicht vom Bootloader {file} in der Firmwaredatei ab. Bitte einzeln inklusive Bootloader im Fan-Master-Panel flashen."
+    },
     "diag_port_busy": {
       "message": "Der Diagnose-Port des Fan Masters ist belegt (z. B. durch das PC-Diagnosetool). Bitte später erneut versuchen."
     },

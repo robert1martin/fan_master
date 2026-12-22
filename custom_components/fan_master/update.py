@@ -26,7 +26,12 @@ from .diag.fwstore import compare_versions, newest_firmware
 from .diag.heded import FirmwareFileError
 from .diag_manager import get_diag_manager
 from .entity import FanMasterEntity, FanMasterSlaveEntity, async_setup_slave_entities
-from .firmware_jobs import SIGNAL_FIRMWARE_CHANGED, async_flash, async_list_firmware
+from .firmware_jobs import (
+    SIGNAL_FIRMWARE_CHANGED,
+    BootloaderMismatchError,
+    async_flash,
+    async_list_firmware,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,12 +117,31 @@ class _FirmwareUpdateMixin:
     def _newest(self) -> dict[str, Any] | None:
         return newest_firmware(self._files)
 
+    def _fbl_conflict(self) -> tuple[str, str] | None:
+        """(installed, file) bootloader versions if the newest file's differs."""
+        newest = self._newest
+        file_fbl = newest.get("fbl_version") if newest else None
+        if not file_fbl:
+            return None
+        cached = get_diag_manager(self.hass).cached_identification(
+            self.coordinator.config_entry.entry_id, self.device
+        )
+        installed_fbl = ((cached or {}).get("info") or {}).get("fbl_version")
+        if installed_fbl and installed_fbl != file_fbl:
+            return installed_fbl, file_fbl
+        return None
+
     @property
     def latest_version(self) -> str | None:
-        """Newest stored application version, never older than the installed one."""
+        """Newest stored application version, never older than the installed one.
+
+        A file with a different bootloader than the device's is not offered.
+        """
         installed = self._installed()
         newest = self._newest
         if newest is None or installed is None:
+            return installed
+        if self._fbl_conflict() is not None:
             return installed
         if compare_versions(newest["appl_version"], installed) != "newer":
             return installed
@@ -127,6 +151,12 @@ class _FirmwareUpdateMixin:
     def release_summary(self) -> str | None:
         """Application version and build date of the offered file."""
         newest = self._newest
+        if newest is not None and (conflict := self._fbl_conflict()) is not None:
+            if compare_versions(newest["appl_version"], self._installed()) == "newer":
+                return (
+                    f"Bootloader update required ({conflict[0]} → {conflict[1]})"
+                    " – flash individually in the Fan Master panel"
+                )
         if newest is None or self.latest_version != newest["appl_version"]:
             return None
         build = newest.get("appl_build")
@@ -184,6 +214,10 @@ class _FirmwareUpdateMixin:
 
     @callback
     def _on_job_update(self, job: dict[str, Any] | None) -> None:
+        if job is None and self.hass is not None and not self._attr_in_progress:
+            # an identification may have refreshed the cached bootloader version
+            self.async_write_ha_state()
+            return
         mine = (
             job is not None
             and job.get("kind") == "flash"
@@ -230,7 +264,17 @@ class _FirmwareUpdateMixin:
                 chosen["filename"],
                 include_fbl=False,
                 allow_downgrade=False,
+                require_matching_fbl=True,
             )
+        except BootloaderMismatchError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="bootloader_mismatch",
+                translation_placeholders={
+                    "installed": str(err.installed),
+                    "file": str(err.file),
+                },
+            ) from err
         except DiagBusyError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="diag_port_busy"

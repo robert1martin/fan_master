@@ -43,14 +43,20 @@ def newest_firmware(files: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def plan_bulk_targets(
-    slaves: list[dict[str, Any]], file_version: str | None, only_outdated: bool
+    slaves: list[dict[str, Any]],
+    file_version: str | None,
+    only_outdated: bool,
+    file_fbl_version: str | None = None,
 ) -> list[dict[str, Any]]:
     """Decide per fan controller whether a bulk update touches it.
 
     ``slaves``: dicts with ``id``, ``sw_version`` (Modbus, may be None) and
-    ``comm_timeout``. Returns one dict per slave (sorted by id) with ``id``,
-    ``installed``, ``action`` ("update" | "skip") and ``reason`` for skips
-    ("offline" | "up_to_date" | "newer_installed").
+    ``comm_timeout``; optionally ``fbl_version`` (diagnostic read, None = unknown).
+    Returns one dict per slave (sorted by id) with ``id``, ``installed``,
+    ``fbl_version``, ``action`` ("update" | "skip") and ``reason`` for skips
+    ("offline" | "up_to_date" | "newer_installed" | "bootloader_differs").
+    A file containing a bootloader (``file_fbl_version``) that differs from the
+    known installed one must not be flashed as application only.
     """
     plan: list[dict[str, Any]] = []
     for slave in sorted(slaves, key=lambda s: s["id"]):
@@ -58,6 +64,7 @@ def plan_bulk_targets(
         item: dict[str, Any] = {
             "id": slave["id"],
             "installed": installed,
+            "fbl_version": slave.get("fbl_version"),
             "action": "update",
             "reason": None,
         }
@@ -68,6 +75,12 @@ def plan_bulk_targets(
             item.update(action="skip", reason="newer_installed")
         elif only_outdated and cmp == "same":
             item.update(action="skip", reason="up_to_date")
+        elif (
+            file_fbl_version
+            and item["fbl_version"]
+            and item["fbl_version"] != file_fbl_version
+        ):
+            item.update(action="skip", reason="bootloader_differs")
         plan.append(item)
     return plan
 

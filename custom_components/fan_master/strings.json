@@ -222,6 +222,9 @@
     "invalid_config_entry": {
       "message": "The selected entry is not a Fan Master."
     },
+    "bootloader_mismatch": {
+      "message": "Bootloader {installed} on the device differs from the bootloader {file} in the firmware file. Flash individually including the bootloader in the Fan Master panel."
+    },
     "diag_port_busy": {
       "message": "The diagnostic port of the Fan Master is in use (e.g. by the PC diagnostic tool). Try again later."
     },

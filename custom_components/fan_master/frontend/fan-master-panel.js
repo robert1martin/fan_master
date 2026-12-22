@@ -30,10 +30,11 @@ const TEXTS = {
     firmware: "Firmware", fwInstalled: "Installed", fwUpload: "Upload firmware file", fwUploading: "Uploading...", fwUploaded: "Firmware file imported:",
     fwAvailable: "Available firmware files", fwNone: "No firmware files for this device type.", fwNewer: "newer", fwSame: "same", fwOlder: "older", fwUnknownCmp: "?",
     bulkBtn: "Update all fan controllers", bulkTitle: "Update all fan controllers", bulkFile: "Firmware", bulkOnlyOutdated: "Only outdated", bulkNoFw: "No fan controller firmware stored. Upload one on the firmware tab of a fan controller.",
-    bulkNote: "The bootloader is not updated by the bulk update.", bulkWillUpdate: "Will be updated", bulkSkipOffline: "offline", bulkSkipUpToDate: "already up to date", bulkSkipNewer: "newer version installed", bulkStart: "Start update", bulkCancel: "Close",
+    bulkNote: "The bootloader is not updated by the bulk update.", bulkWillUpdate: "Will be updated", bulkSkipOffline: "offline", bulkSkipUpToDate: "already up to date", bulkSkipNewer: "newer version installed", bulkSkipBootloader: "Bootloader update required – flash individually in the firmware tab", bulkReadingFbl: "Reading bootloader versions …", bulkInstalledFile: "device / file", bulkStart: "Start update", bulkCancel: "Close",
     bulkConfirm: "Update {n} fan controller(s) to application {v}? Parameters are backed up first and migrated if needed. This takes several minutes per device.", bulkNothing: "No fan controller needs an update.", bulkProgress: "Fan controller", bulkResult: "Result", bulkOk: "updated", bulkErr: "failed", bulkSkipped: "skipped", bulkDone: "Bulk update finished.", slaveCol: "Fan controller",
     fwFlash: "Flash", fwDelete: "Delete", fwConfirmDelete: "Delete this firmware file?", fwSelect: "Select", fwSelected: "selected", fwWithFbl: "Also flash bootloader",
     fwFblWarn: "Attention: The device must not lose power during the bootloader update. If this goes wrong, the device can only be rescued via USB with the PC tool. The application is always flashed as well.",
+    fwFblMismatch: "Attention: The file contains a different bootloader ({file}) than the device ({installed}). Flashing the application without the matching bootloader only makes sense if you know exactly what you are doing.",
     fwDowngrade: "Allow downgrade", fwFlashDone: "Firmware flashed.", fwParams: "Parameters", fwParamsUnchanged: "unchanged", fwParamsMigrated: "migrated to the new layout", fwParamsRewritten: "rewritten",
     fwConfirmTitle: "Flash firmware?", fwConfirmBackup: "A parameter backup is created first; parameters are migrated to the new layout if required.", fwConfirmMaster: "Master: Modbus is interrupted for about 1 minute.", fwNeedIdent: "Read the device information first.",
     fwGitFetch: "Fetch latest firmware from Git", fwGitFetching: "Loading firmware from Git (approx. 17 MB)...", fwGitImported: "Version {v} imported.", fwGitPresent: "Version {v} already present.", fwGitHint: "Set up the Git source in the options of the integration.",
@@ -73,10 +74,11 @@ const TEXTS = {
     firmware: "Firmware", fwInstalled: "Installiert", fwUpload: "Firmware-Datei hochladen", fwUploading: "Lade hoch...", fwUploaded: "Firmware-Datei importiert:",
     fwAvailable: "Verf\u00fcgbare Firmware-Dateien", fwNone: "Keine Firmware-Dateien f\u00fcr diesen Ger\u00e4tetyp.", fwNewer: "neuer", fwSame: "gleich", fwOlder: "\u00e4lter", fwUnknownCmp: "?",
     bulkBtn: "Alle L\u00fcfter-Controller aktualisieren", bulkTitle: "Alle L\u00fcfter-Controller aktualisieren", bulkFile: "Firmware", bulkOnlyOutdated: "Nur veraltete", bulkNoFw: "Keine L\u00fcfter-Controller-Firmware gespeichert. Auf dem Firmware-Tab eines L\u00fcfter-Controllers hochladen.",
-    bulkNote: "Der Bootloader wird beim Sammel-Update nicht aktualisiert.", bulkWillUpdate: "Wird aktualisiert", bulkSkipOffline: "offline", bulkSkipUpToDate: "bereits aktuell", bulkSkipNewer: "neuere Version installiert", bulkStart: "Update starten", bulkCancel: "Schlie\u00dfen",
+    bulkNote: "Der Bootloader wird beim Sammel-Update nicht aktualisiert.", bulkWillUpdate: "Wird aktualisiert", bulkSkipOffline: "offline", bulkSkipUpToDate: "bereits aktuell", bulkSkipNewer: "neuere Version installiert", bulkSkipBootloader: "Bootloader-Update erforderlich – bitte einzeln im Firmware-Tab flashen", bulkReadingFbl: "Lese Bootloader-Versionen …", bulkInstalledFile: "Gerät / Datei", bulkStart: "Update starten", bulkCancel: "Schlie\u00dfen",
     bulkConfirm: "{n} L\u00fcfter-Controller auf Applikation {v} aktualisieren? Vorher wird ein Parameter-Backup erstellt, die Parameter werden bei Bedarf migriert. Das dauert mehrere Minuten pro Ger\u00e4t.", bulkNothing: "Kein L\u00fcfter-Controller muss aktualisiert werden.", bulkProgress: "L\u00fcfter-Controller", bulkResult: "Ergebnis", bulkOk: "aktualisiert", bulkErr: "fehlgeschlagen", bulkSkipped: "\u00fcbersprungen", bulkDone: "Sammel-Update abgeschlossen.", slaveCol: "L\u00fcfter-Controller",
     fwFlash: "Flashen", fwDelete: "L\u00f6schen", fwConfirmDelete: "Diese Firmware-Datei l\u00f6schen?", fwSelect: "Ausw\u00e4hlen", fwSelected: "ausgew\u00e4hlt", fwWithFbl: "Bootloader mitflashen",
     fwFblWarn: "Achtung: W\u00e4hrend des Bootloader-Updates darf die Stromversorgung des Ger\u00e4ts nicht unterbrochen werden. Bei einem Fehler in diesem Moment ist das Ger\u00e4t nur noch \u00fcber USB mit dem PC-Tool zu retten. Die Applikation wird dabei immer mitgeflasht.",
+    fwFblMismatch: "Achtung: Die Datei enth\u00e4lt einen anderen Bootloader ({file}) als das Ger\u00e4t ({installed}). Die Applikation ohne passenden Bootloader zu flashen ist nur sinnvoll, wenn du genau wei\u00dft, was du tust.",
     fwDowngrade: "Downgrade erlauben", fwFlashDone: "Firmware geflasht.", fwParams: "Parameter", fwParamsUnchanged: "unver\u00e4ndert", fwParamsMigrated: "ins neue Layout migriert", fwParamsRewritten: "neu geschrieben",
     fwConfirmTitle: "Firmware flashen?", fwConfirmBackup: "Vorher wird ein Parameter-Backup erstellt; die Parameter werden bei Bedarf ins neue Layout migriert.", fwConfirmMaster: "Master: Modbus ist ca. 1 Minute unterbrochen.", fwNeedIdent: "Zuerst die Ger\u00e4teinfo lesen.",
     fwGitFetch: "Neueste Firmware von Git laden", fwGitFetching: "Lade Firmware von Git (ca. 17 MB)...", fwGitImported: "Version {v} importiert.", fwGitPresent: "Version {v} bereits vorhanden.", fwGitHint: "Git-Quelle in den Optionen der Integration einrichten.",
@@ -96,7 +98,10 @@ const STYLE = `
 :host { display: block; background: var(--primary-background-color); color: var(--primary-text-color); min-height: 100vh; font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
 .bar { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff); font-size: 20px; position: sticky; top: 0; z-index: 2; }
 .bar .grow { flex: 1; }
+*, *::before, *::after { box-sizing: border-box; }
 .content { padding: 16px; max-width: 1200px; margin: 0 auto; }
+input, select, button { max-width: 100%; }
+.card, .grid > *, .toolbar > * { min-width: 0; }
 .card { background: var(--card-background-color, #fff); border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color); padding: 16px; margin-bottom: 16px; }
 .card h2 { margin: 0 0 8px; font-size: 18px; font-weight: 500; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
@@ -114,8 +119,8 @@ const STYLE = `
 .alert.success { border-color: var(--success-color, #43a047); background: color-mix(in srgb, var(--success-color, #43a047) 12%, transparent); }
 table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
 th { color: var(--secondary-text-color); font-weight: 500; } td.k { color: var(--secondary-text-color); width: 40%; }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--divider-color); margin-bottom: 12px; }
-.tab { padding: 10px 16px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--secondary-text-color); }
+.tabs { display: flex; flex-wrap: nowrap; gap: 4px; border-bottom: 1px solid var(--divider-color); margin-bottom: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.tab { padding: 10px 16px; white-space: nowrap; flex: 0 0 auto; cursor: pointer; border-bottom: 2px solid transparent; color: var(--secondary-text-color); }
 .tab.on { color: var(--primary-color); border-color: var(--primary-color); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .toolbar input[type=search] { padding: 6px 10px; border: 1px solid var(--divider-color); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
@@ -125,12 +130,29 @@ details.grp > summary { cursor: pointer; padding: 8px 0; font-weight: 500; }
 .prow.chg { background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
 .prow input.bad { border-color: var(--error-color, #db4437); }
 .phint { font-size: 12px; margin-top: 2px; } .phint.err { color: var(--error-color, #db4437); } .phint.warn { color: var(--warning-color, #ffa600); }
-.prow input[type=text], .prow input[type=number] { width: 100%; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--divider-color); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
+.prow > * { min-width: 0; overflow-wrap: anywhere; }
+.prow input[type=text], .prow input[type=number] { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--divider-color); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 .dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color, #ffa600); margin-left: 6px; vertical-align: middle; }
 .prow.ndef .dot { display: inline-block; }
 .badge { padding: 2px 10px; border-radius: 10px; font-size: 12px; border: 1px solid currentColor; }
 .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--divider-color); border-top-color: var(--primary-color); border-radius: 50%; animation: s 1s linear infinite; vertical-align: middle; }
 @keyframes s { to { transform: rotate(360deg); } }
+@media (max-width: 600px) {
+  .content { padding: 8px; }
+  .card { padding: 12px; }
+  .bar { padding: 0 4px; font-size: 18px; }
+  details.grp { padding: 0 12px 8px; }
+  .prow { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 4px; overflow-wrap: anywhere; }
+  .toolbar input[type=search] { width: 100%; }
+  table.resp, table.resp tbody, table.resp tr, table.resp td { display: block; width: 100%; }
+  table.resp thead { display: none; }
+  table.resp tr { border: 1px solid var(--divider-color); border-radius: 8px; margin-bottom: 8px; padding: 6px; }
+  table.resp td { border: none; padding: 2px 6px; overflow-wrap: anywhere; }
+  table.resp td[data-label]::before { content: attr(data-label) ": "; color: var(--secondary-text-color); font-size: 12px; }
+  table.resp td.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  table.resp td.actions .btn { margin: 2px 0; }
+  td.k { width: auto; }
+}
 `;
 
 class FanMasterPanel extends HTMLElement {
@@ -519,7 +541,7 @@ class FanMasterPanel extends HTMLElement {
         <div id="plist">${this._renderParamList(key)}</div>`;
     }
     const bl = this._backups[key];
-    const rows = bl && bl.length ? `<table>${bl.map((b) => `<tr><td>${esc(b.timestamp)}</td><td>${esc(b.appl_version)}</td><td>${esc(b.reason === "manual" ? t.reasonManual : t.reasonBefore)}</td><td><button class="btn flat" data-act="p_restore" ${d} data-file="${esc(b.filename)}" ${disabled}>${esc(t.restore)}</button></td></tr>`).join("")}</table>` : `<p class="sec">${esc(t.noBackups)}</p>`;
+    const rows = bl && bl.length ? `<table class="resp"><tbody>${bl.map((b) => `<tr><td>${esc(b.timestamp)}</td><td data-label="${esc(t.appl)}">${esc(b.appl_version)}</td><td>${esc(b.reason === "manual" ? t.reasonManual : t.reasonBefore)}</td><td class="actions"><button class="btn flat" data-act="p_restore" ${d} data-file="${esc(b.filename)}" ${disabled}>${esc(t.restore)}</button></td></tr>`).join("")}</tbody></table>` : `<p class="sec">${esc(t.noBackups)}</p>`;
     const backups = `<h2 style="margin-top:16px">${esc(t.backups)}</h2><button class="btn flat" data-act="p_backups" ${d} ${disabled}>${esc(t.showBackups)}</button><button class="btn flat" data-act="p_backup" ${d} ${disabled}>${esc(t.backupCreate)}</button>${bl ? rows : ""}`;
     return main + backups;
   }
@@ -554,16 +576,33 @@ class FanMasterPanel extends HTMLElement {
     this._render();
   }
   async _bulkOpen(eid) {
-    this._bulk[eid] = { files: null, filename: null, onlyOutdated: true, running: false, result: null };
+    this._bulk[eid] = { files: null, filename: null, onlyOutdated: true, running: false, result: null, plan: null, planning: false, planSeq: 0 };
     this._render();
     try {
       const files = await this._hass.callWS({ type: "fan_master/diag/firmware_list", device: 1 });
       this._bulk[eid].files = files; this._bulk[eid].filename = files[0]?.filename || null;
     } catch (err) { this._notice = { type: "error", text: this._errText(err) }; delete this._bulk[eid]; }
     this._render();
+    this._bulkLoadPlan(eid);
+  }
+  async _bulkLoadPlan(eid) {
+    const b = this._bulk[eid]; if (!b || !b.filename) return;
+    const seq = ++b.planSeq; b.planning = true; b.plan = null; this._render();
+    let plan = null;
+    try { plan = await this._hass.callWS({ type: "fan_master/diag/flash_all_slaves_plan", entry_id: eid, filename: b.filename, only_outdated: b.onlyOutdated }); }
+    catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
+    if (this._bulk[eid] !== b || b.planSeq !== seq) return;
+    b.planning = false; b.plan = plan; this._render(); this._loadOverview();
   }
   _bulkPlan(entry, b) {
     const f = (b.files || []).find((x) => x.filename === b.filename);
+    if (b.plan) {
+      const m = { offline: "offline", up_to_date: "uptodate", newer_installed: "newer", bootloader_differs: "bootloader" };
+      return entry.slaves.map((s) => {
+        const p = b.plan.plan.find((x) => x.id === s.id);
+        return { s, reason: p && p.action === "skip" ? (m[p.reason] || p.reason) : null, fbl: p?.fbl_version, note: p?.note };
+      });
+    }
     return entry.slaves.map((s) => {
       const cmp = f ? this._verCmp(f.appl_version, s.sw_version) : "unknown";
       let reason = null;
@@ -574,31 +613,35 @@ class FanMasterPanel extends HTMLElement {
   _onBulkInput(e) {
     const el = e.target; const eid = el?.dataset?.bulkEntry; const b = eid && this._bulk[eid]; if (!b) return false;
     if (el.dataset.bulk === "file") b.filename = el.value; else if (el.dataset.bulk === "outdated") b.onlyOutdated = el.checked;
-    this._render(); return true;
+    this._render(); this._bulkLoadPlan(eid); return true;
   }
   async _bulkStart(eid) {
     const t = this._t; const b = this._bulk[eid]; const entry = this._entries.find((e) => e.entry_id === eid); if (!b || !entry) return;
     const f = b.files.find((x) => x.filename === b.filename); if (!f) return;
+    if (b.planning || !b.plan) return;
     const n = this._bulkPlan(entry, b).filter((p) => !p.reason).length; if (!n) return;
     if (!confirm(t.bulkConfirm.replace("{n}", n).replace("{v}", f.appl_version) + "\n\n" + t.bulkNote)) return;
     b.running = true; b.result = null; this._notice = null; this._render();
     try { b.result = await this._hass.callWS({ type: "fan_master/diag/flash_all_slaves", entry_id: eid, filename: b.filename, only_outdated: b.onlyOutdated }); this._notice = { type: "success", text: t.bulkDone }; }
     catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
     b.running = false; this._render(); this._loadOverview();
+    this._bulkLoadPlan(eid);
   }
   _renderBulk(entry) {
     const t = this._t; const b = this._bulk[entry.entry_id]; if (!b) return "";
     const eid = esc(entry.entry_id); const dis = b.running || this._job ? "disabled" : "";
+    const filesFbl = (bb) => (bb.files || []).find((x) => x.filename === bb.filename)?.fbl_version || null;
     let body = `<h2>${esc(t.bulkTitle)}</h2><p class="sec">${esc(t.bulkNote)}</p>`;
     if (!b.files) return `<div class="card" style="margin-top:12px">${body}<span class="spin"></span></div>`;
     if (!b.files.length) return `<div class="card" style="margin-top:12px">${body}<p class="sec">${esc(t.bulkNoFw)}</p><button class="btn flat" data-act="bulk_close" data-entry="${eid}">${esc(t.bulkCancel)}</button></div>`;
     const bld = (v) => (v ? new Date(v).toLocaleString(this._hass.language) : "-");
     const opts = b.files.map((f) => `<option value="${esc(f.filename)}" ${f.filename === b.filename ? "selected" : ""}>${esc(f.appl_version)} (${esc(bld(f.appl_build))})</option>`).join("");
     const plan = this._bulkPlan(entry, b); const n = plan.filter((p) => !p.reason).length;
-    const reasonText = { offline: t.bulkSkipOffline, uptodate: t.bulkSkipUpToDate, newer: t.bulkSkipNewer };
-    const reasonMap = { offline: "offline", up_to_date: "uptodate", newer_installed: "newer" };
+    const reasonText = { offline: t.bulkSkipOffline, uptodate: t.bulkSkipUpToDate, newer: t.bulkSkipNewer, bootloader: t.bulkSkipBootloader };
+    const reasonMap = { offline: "offline", up_to_date: "uptodate", newer_installed: "newer", bootloader_differs: "bootloader" };
+    const fileFbl = b.plan?.fbl_version || filesFbl(b);
     const res = b.result?.results || {};
-    const rows = plan.map(({ s, reason }) => {
+    const rows = plan.map(({ s, reason, fbl, note }) => {
       const r = res[String(s.id)];
       let cell;
       if (r) {
@@ -608,13 +651,14 @@ class FanMasterPanel extends HTMLElement {
         else if (r.status === "error") cell = `<span class="err">${esc(t.bulkErr)}: ${esc(r.error)}</span>`;
         else cell = `<span class="sec">${esc(t.bulkSkipped)}: ${esc(reasonText[reasonMap[r.reason]] || r.reason || "")}</span>`;
       } else cell = reason ? `<span class="sec">${esc(t.bulkSkipped)}: ${esc(reasonText[reason])}</span>` : `<span class="ok">${esc(t.bulkWillUpdate)}</span>`;
-      return `<tr><td>${esc(s.name)} <span class="sec">(${s.id})</span></td><td>${esc(s.sw_version || "-")}</td><td>${cell}</td></tr>`;
+      const fblCell = !fileFbl ? "-" : `${esc(fbl || (s.comm_timeout ? "-" : "?"))} / ${esc(fileFbl)}`;
+      return `<tr><td data-label="${esc(t.slaveCol)}">${esc(s.name)} <span class="sec">(${s.id})</span></td><td data-label="${esc(t.appl)}">${esc(s.sw_version || "-")}</td><td data-label="${esc(t.fwFileFbl)}">${fblCell}${note ? ` <span class="err" title="${esc(note)}">!</span>` : ""}</td><td data-label="${esc(t.bulkResult)}">${cell}</td></tr>`;
     }).join("");
     body += `<div><label>${esc(t.bulkFile)}: <select data-bulk="file" data-bulk-entry="${eid}" ${dis}>${opts}</select></label>
       <label style="margin-left:12px"><input type="checkbox" data-bulk="outdated" data-bulk-entry="${eid}" ${b.onlyOutdated ? "checked" : ""} ${dis}> ${esc(t.bulkOnlyOutdated)}</label></div>
-      <table><tr><th>${esc(t.slaveCol)}</th><th>${esc(t.appl)}</th><th>${esc(t.bulkResult)}</th></tr>${rows}</table>
-      ${n ? "" : `<p class="sec">${esc(t.bulkNothing)}</p>`}
-      <div style="margin-top:12px"><button class="btn danger" data-act="bulk_start" data-entry="${eid}" ${dis} ${n ? "" : "disabled"}>${esc(t.bulkStart)}</button>
+      ${b.planning ? `<p class="sec"><span class="spin"></span> ${esc(t.bulkReadingFbl)}</p>` : `<table class="resp"><thead><tr><th>${esc(t.slaveCol)}</th><th>${esc(t.appl)}</th><th>${esc(t.fwFileFbl)} (${esc(t.bulkInstalledFile)})</th><th>${esc(t.bulkResult)}</th></tr></thead><tbody>${rows}</tbody></table>`}
+      ${n || b.planning ? "" : `<p class="sec">${esc(t.bulkNothing)}</p>`}
+      <div style="margin-top:12px"><button class="btn danger" data-act="bulk_start" data-entry="${eid}" ${dis} ${n && !b.planning && b.plan ? "" : "disabled"}>${esc(t.bulkStart)}</button>
       <button class="btn flat" data-act="bulk_close" data-entry="${eid}" ${b.running ? "disabled" : ""}>${esc(t.bulkCancel)}</button>${b.running ? ' <span class="spin"></span>' : ""}</div>`;
     return `<div class="card" style="margin-top:12px">${body}</div>`;
   }
@@ -667,6 +711,9 @@ class FanMasterPanel extends HTMLElement {
     try { await this._hass.callWS({ type: "fan_master/diag/firmware_delete", filename: file }); } catch (err) { this._notice = { type: "error", text: this._errText(err) }; }
     await this._fwLoad(eid, device);
   }
+  _fblMismatchText(f, info) {
+    return this._t.fwFblMismatch.replace("{file}", f.fbl_version).replace("{installed}", info.fbl_version ?? "?");
+  }
   async _fwFlash(eid, device) {
     const t = this._t; const key = this._key(eid, device); const sel = this._fwSel[key];
     const f = (this._fw[key] || []).find((x) => x.filename === sel?.filename); const info = this._ident(eid, device)?.info; if (!f || !info) return;
@@ -675,6 +722,7 @@ class FanMasterPanel extends HTMLElement {
     const withFbl = !!sel.withFbl && !!f.fbl_version;
     const lines = [t.fwConfirmTitle, "", `${name} (${entry?.title || ""})`, `${t.fwFileAppl}: ${info.appl_version} \u2192 ${f.appl_version}`];
     if (withFbl) lines.push(`${t.fwFileFbl}: ${info.fbl_version} \u2192 ${f.fbl_version}`, "", t.fwFblWarn);
+    else if (f.fbl_version && f.fbl_version !== info.fbl_version) lines.push("", this._fblMismatchText(f, info));
     lines.push("", t.fwConfirmBackup); if (device === 0) lines.push(t.fwConfirmMaster);
     if (!confirm(lines.join("\n"))) return;
     this._busy.add(key); delete this._errors[key]; this._notice = null; this._render();
@@ -708,18 +756,19 @@ class FanMasterPanel extends HTMLElement {
     const sel = this._fwSel[key];
     let table = "";
     if (list) {
-      table = list.length ? `<table><tr><th>${esc(t.fwFileAppl)}</th><th>${esc(t.build)}</th><th>${esc(t.fwFileFbl)}</th><th></th><th></th></tr>${list.map((f) => {
+      table = list.length ? `<table class="resp"><thead><tr><th>${esc(t.fwFileAppl)}</th><th>${esc(t.build)}</th><th>${esc(t.fwFileFbl)}</th><th></th></tr></thead><tbody>${list.map((f) => {
         const on = sel?.filename === f.filename;
-        return `<tr><td>${esc(f.appl_version)} ${this._fwBadge(this._verCmp(f.appl_version, info.appl_version))}</td><td>${esc(bld(f.appl_build))}</td><td>${esc(f.fbl_version || "-")} ${f.fbl_version ? this._fwBadge(this._verCmp(f.fbl_version, info.fbl_version)) : ""}</td>
-          <td><button class="btn ${on ? "" : "flat"}" data-act="fw_select" ${d} data-file="${esc(f.filename)}" ${disabled}>${esc(on ? t.fwSelected : t.fwSelect)}</button></td>
-          <td><button class="btn flat" data-act="fw_delete" ${d} data-file="${esc(f.filename)}" ${disabled}>${esc(t.fwDelete)}</button></td></tr>`;
-      }).join("")}</table>` : `<p class="sec">${esc(t.fwNone)}</p>`;
+        return `<tr><td data-label="${esc(t.fwFileAppl)}">${esc(f.appl_version)} ${this._fwBadge(this._verCmp(f.appl_version, info.appl_version))}</td><td data-label="${esc(t.build)}">${esc(bld(f.appl_build))}</td><td data-label="${esc(t.fwFileFbl)}">${esc(f.fbl_version || "-")} ${f.fbl_version ? this._fwBadge(this._verCmp(f.fbl_version, info.fbl_version)) : ""}</td>
+          <td class="actions"><button class="btn ${on ? "" : "flat"}" data-act="fw_select" ${d} data-file="${esc(f.filename)}" ${disabled}>${esc(on ? t.fwSelected : t.fwSelect)}</button>
+          <button class="btn flat" data-act="fw_delete" ${d} data-file="${esc(f.filename)}" ${disabled}>${esc(t.fwDelete)}</button></td></tr>`;
+      }).join("")}</tbody></table>` : `<p class="sec">${esc(t.fwNone)}</p>`;
     }
     let flash = "";
     const f = sel && (list || []).find((x) => x.filename === sel.filename);
     if (f) {
       const older = this._verCmp(f.appl_version, info.appl_version) === "older" || (sel.withFbl && this._verCmp(f.fbl_version, info.fbl_version) === "older");
-      const fblOpt = f.fbl_version ? `<div><label><input type="checkbox" data-fw="withfbl" ${sel.withFbl ? "checked" : ""} ${disabled}> ${esc(t.fwWithFbl)}</label></div>${sel.withFbl ? `<div class="alert">${esc(t.fwFblWarn)}</div>` : ""}` : "";
+      const fblDiffers = !!f.fbl_version && f.fbl_version !== info.fbl_version;
+      const fblOpt = f.fbl_version ? `<div><label><input type="checkbox" data-fw="withfbl" ${sel.withFbl ? "checked" : ""} ${disabled}> ${esc(t.fwWithFbl)}</label></div>${sel.withFbl ? `<div class="alert">${esc(t.fwFblWarn)}</div>` : fblDiffers ? `<div class="alert"><b>${esc(this._fblMismatchText(f, info))}</b></div>` : ""}` : "";
       const dg = older ? `<div><label><input type="checkbox" data-fw="downgrade" ${sel.downgrade ? "checked" : ""} ${disabled}> ${esc(t.fwDowngrade)}</label></div>` : "";
       flash = `<div style="margin-top:12px">${fblOpt}${dg}<button class="btn danger" data-act="fw_flash" ${d} ${disabled || (older && !sel.downgrade) ? "disabled" : ""}>${esc(t.fwFlash)}</button></div>`;
     }
@@ -811,8 +860,8 @@ class FanMasterPanel extends HTMLElement {
     const data = `data-entry="${esc(eid)}" data-device="${device}"`;
     let body = `<p class="sec">${esc(t.notRead)}</p>`;
     if (list) {
-      body = list.length ? `<table><tr><th>${t.code}</th><th>${t.text}</th><th>${t.status}</th><th>${t.active}</th></tr>${list.map((d) =>
-        `<tr title="${esc(d.flags.join(", "))}"><td>0x${esc(d.code)}</td><td>${esc(d.text)}</td><td>0x${esc(d.status)}</td><td class="${d.active ? "err" : ""}">${d.active ? t.yes : t.no}</td></tr>`).join("")}</table>` : `<p class="ok">${esc(t.noDtcs)}</p>`;
+      body = list.length ? `<table class="resp"><thead><tr><th>${t.code}</th><th>${t.text}</th><th>${t.status}</th><th>${t.active}</th></tr></thead><tbody>${list.map((d) =>
+        `<tr title="${esc(d.flags.join(", "))}"><td data-label="${esc(t.code)}">0x${esc(d.code)}</td><td>${esc(d.text)}</td><td data-label="${esc(t.status)}">0x${esc(d.status)}</td><td data-label="${esc(t.active)}" class="${d.active ? "err" : ""}">${d.active ? t.yes : t.no}</td></tr>`).join("")}</tbody></table>` : `<p class="ok">${esc(t.noDtcs)}</p>`;
     }
     return `${body}<button class="btn" data-act="read_dtcs" ${data} ${disabled}>${esc(t.read)}</button>
       <button class="btn danger" data-act="clear_dtcs" ${data} ${disabled}>${esc(t.clear)}</button>`;
